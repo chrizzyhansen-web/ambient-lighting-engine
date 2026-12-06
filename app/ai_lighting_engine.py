@@ -580,9 +580,17 @@ Compact style example from the saved old-format plans (JSON data only):
                     continue
 
                 if resp.status_code == 429:
-                    # Do not amplify a limit response with another request.
-                    # Report the provider's reset details and let the engine
-                    # use its safe fallback for this track.
+                    retry_after = resp.headers.get("Retry-After")
+                    try:
+                        retry_delay = float(retry_after) if retry_after is not None else None
+                    except ValueError:
+                        retry_delay = None
+                    # Retry once only when the provider says the reset is
+                    # essentially immediate. Longer quota waits must not hold
+                    # the lighting pipeline open or amplify a 429.
+                    if attempt == 0 and retry_delay is not None and 0 <= retry_delay <= 2:
+                        time.sleep(retry_delay + random.uniform(0.1, 0.3))
+                        continue
                     raise RuntimeError(_groq_rate_limit_message(resp))
 
                 if 500 <= resp.status_code < 600:
