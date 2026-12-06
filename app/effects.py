@@ -147,6 +147,14 @@ _FIELD_TRAVEL = 0.34
 _PALETTE_DRIFT = 0.0037
 _PALETTE_DRIFT_2 = 0.0011
 
+# Explicit variation floor: widen near-monochrome AI palettes, then carry a
+# soft hue current down the strip on a 2.4-second cycle. The latter keeps any
+# short run of segments from holding one near-identical color for long.
+_MIN_PALETTE_SPAN_DEG = 64.0
+_MOTION_HUE_SWING_DEG = 26.0
+_MOTION_HUE_PERIOD_S = 2.4
+_MOTION_SPATIAL_CYCLES = 2.0
+
 # ---- Transient events -------------------------------------------------------
 #
 # The continuous wave field gives the strip life, but it has no PUNCTUATION:
@@ -522,6 +530,36 @@ def _palette_angles(hue_deg: float, width_deg: float, anchor_hues: list | None) 
                             _oklab_hue_angle(hue_deg + width_deg)])
 
 
+def _ensure_palette_spread(angles: list[float]) -> list[float]:
+    """Keep a narrow AI palette from rendering as one similar-looking color."""
+    normalized = [angle % 360.0 for angle in angles]
+    if len(normalized) < 2:
+        center = normalized[0] if normalized else 0.0
+        half_span = _MIN_PALETTE_SPAN_DEG * 0.5
+        return [(center - half_span) % 360.0, center, (center + half_span) % 360.0]
+
+    ordered = sorted(normalized)
+    gaps = [ordered[index + 1] - ordered[index] for index in range(len(ordered) - 1)]
+    gaps.append(ordered[0] + 360.0 - ordered[-1])
+    covered_span = 360.0 - max(gaps)
+    if covered_span >= _MIN_PALETTE_SPAN_DEG:
+        return normalized
+
+    x = sum(math.cos(math.radians(angle)) for angle in normalized)
+    y = sum(math.sin(math.radians(angle)) for angle in normalized)
+    center = math.degrees(math.atan2(y, x)) % 360.0 if math.hypot(x, y) > 1e-6 else normalized[0]
+    half_span = _MIN_PALETTE_SPAN_DEG * 0.5
+    return [(center - half_span) % 360.0, center, (center + half_span) % 360.0]
+
+
+def _motion_hue_shift(position: float, t: float) -> float:
+    """A gentle travelling hue current with a cycle shorter than three seconds."""
+    phase = 2.0 * math.pi * (
+        t / _MOTION_HUE_PERIOD_S - position * _MOTION_SPATIAL_CYCLES
+    )
+    return _MOTION_HUE_SWING_DEG * math.sin(phase)
+
+
 def _at_least_three(angles: list[float]) -> list[float]:
     """Split a two-stop palette at its midpoint.
 
@@ -661,7 +699,7 @@ class EffectEngine:
 
         # Working in Oklab hue angle rather than HSV, for the same reason the
         # gradient renderer does: equal steps there are equal to the eye.
-        palette = _palette_angles(hue_deg, width, anchor_hues)
+        palette = _ensure_palette_spread(_palette_angles(hue_deg, width, anchor_hues))
 
         # A slow global swell, independent of position — the whole strip
         # breathing gently under the travelling waves. Deliberately slower
@@ -716,6 +754,10 @@ class EffectEngine:
                 if wipe < 0.999:
                     old_travel = _ring_travel(position, field, drift, len(old_palette))
                     angle = _hue_lerp(_angle_at(old_travel, old_palette), angle, wipe)
+
+            # Keep the strip in motion even when the AI selected a narrow
+            # palette or the ambient waves briefly line up.
+            angle = (angle + _motion_hue_shift(position, t)) % 360.0
 
             # ...and the same field drives perceptual lightness, so crests
             # brighten and troughs deepen. Pacifica's whitecaps, in Oklab.
