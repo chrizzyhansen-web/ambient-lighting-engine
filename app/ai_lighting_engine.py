@@ -2,7 +2,6 @@
 
 GroqLightingEngine creates one structured, cached lighting plan per Spotify song.
 """
-import base64
 import colorsys
 import gzip
 from io import BytesIO
@@ -353,38 +352,52 @@ exactly these keys:
 
 
 class _BaseLightingEngine:
-    """Shared album-art downsampling/caching and prompt-building."""
+    """Shared local album-palette extraction/caching and prompt-building."""
 
-    ART_MAX_DIMENSION = 96
-    ART_JPEG_QUALITY = 40
+    ART_MAX_DIMENSION = 64
+    ART_PALETTE_SIZE = 4
 
     def __init__(self, segment_count: int = 0):
         self.segment_count = segment_count
-        self._art_cache_track_id = None
-        self._art_cache_bytes = None
+        self._art_cache_track_id: str | None = None
+        self._art_cache_palette: list[str] | None = None
 
-    def _get_album_art_bytes(self, track_id: str, album_art_url: str) -> bytes | None:
-        if track_id == self._art_cache_track_id and self._art_cache_bytes:
-            return self._art_cache_bytes
+    def _get_album_palette(self, track_id: str, album_art_url: str) -> list[str]:
+        if track_id == self._art_cache_track_id and self._art_cache_palette is not None:
+            return self._art_cache_palette
         if not album_art_url:
-            return None
+            return []
         try:
             resp = requests.get(album_art_url, timeout=10)
             resp.raise_for_status()
-            # Dominant palette and broad visual mood do not need Spotify's
-            # full-resolution cover. Downsample and recompress before sending
-            # any image bytes to the AI provider.
+            # Extract a few dominant colors locally. This keeps cover art in
+            # the lighting decision without uploading the image or paying for
+            # vision tokens on every new track.
             with Image.open(BytesIO(resp.content)) as source:
                 image = source.convert("RGB")
                 image.thumbnail((self.ART_MAX_DIMENSION, self.ART_MAX_DIMENSION), Image.Resampling.LANCZOS)
-                compressed = BytesIO()
-                image.save(compressed, format="JPEG", quality=self.ART_JPEG_QUALITY, optimize=True)
-            art_bytes = compressed.getvalue()
+                quantized = image.quantize(
+                    colors=self.ART_PALETTE_SIZE,
+                    method=Image.Quantize.MEDIANCUT,
+                )
+                colors = quantized.getcolors(maxcolors=self.ART_MAX_DIMENSION ** 2) or []
+                indexed_palette = quantized.getpalette() or []
+            palette = []
+            for _, color_index in sorted(colors, reverse=True):
+                offset = color_index * 3
+                if offset + 2 >= len(indexed_palette):
+                    continue
+                red, green, blue = indexed_palette[offset:offset + 3]
+                color = f"#{red:02X}{green:02X}{blue:02X}"
+                if color not in palette:
+                    palette.append(color)
+                if len(palette) >= self.ART_PALETTE_SIZE:
+                    break
             self._art_cache_track_id = track_id
-            self._art_cache_bytes = art_bytes
-            return art_bytes
+            self._art_cache_palette = palette
+            return palette
         except (requests.RequestException, OSError, ValueError, UnidentifiedImageError):
-            return None
+            return []
 
     def _clamp(self, decision: LightingDecision, sleep_timer_minutes_remaining: float | None) -> LightingDecision:
         decision.brightness_pct = max(0, min(100, decision.brightness_pct))
@@ -498,52 +511,32 @@ class GroqLightingEngine(_BaseLightingEngine):
         super().__init__(segment_count)
         self.api_key = api_key
 
-    def _build_plan_prompt(self, title: str, artist: str) -> str:
+    def _build_plan_prompt(self, title: str, artist: str, cover_palette: list[str]) -> str:
         examples = _reference_examples(title, artist)
         return f"""You are the lighting planner for a Spotify-synced Govee LED visualizer.
 Create one cohesive, continuous lighting plan for the entire song from its title,
-artist, and attached album artwork. Do not claim to hear audio: infer likely mood
-and energy from metadata and cover art. Treat the old user-approved plans below as
-examples of the intended style and structure. Reuse their thoughtful, coherent
-palette development, but choose colors that fit this song's own artwork and mood.
+artist, and the dominant colors extracted locally from its album cover. The audio
+listener adjusts the plan locally as the song plays; do not claim to hear audio.
+Use the saved plan below only as a compact style example, choosing colors for this
+song's own cover palette and metadata.
 
-Track title: {json.dumps(title)}
-Artist: {json.dumps(artist)}
-Controllable color zones: {self.segment_count} (0 means solid-color only).
+Track: {json.dumps(title)} — {json.dumps(artist)}
+Cover palette: {json.dumps(cover_palette, separators=(',', ':'))}
+Color zones: {self.segment_count} (0 means solid-color only).
 
-Return the OLD full-song keyframe structure, not intro/main/outro phases:
-- Give 6 keyframes at about 0, 18, 38, 60, 82, and 100 percent.
-- Keyframe hues, spread, saturation, and brightness should evolve smoothly;
-  let important sections change naturally without abrupt random jumps.
-- Use 2-4 anchor_hues that describe the cover-art/song palette.
-- Make the palette visibly varied across the strip, not a single solid wash:
-  choose at least 3 distinct, related anchor_hues when the artwork supports it,
-  and order them to create a gentle color progression across the segments.
-  Keep neighboring anchors different enough to be visibly distinct, while
-  staying within one cohesive song palette; avoid repeating nearly identical
-  anchors or collapsing the whole strip to one hue. If only one zone is
-  controllable, use a moderate hue_spread_deg so its color still drifts over
-  the song rather than remaining static.
-- brightness_pct describes musical energy and movement; the device brightness
-  cap is controlled separately by the dashboard.
-- Never use pure white as a song color. Keep reasoning to one sentence.
+Make 6 smooth keyframes at 0, 18, 38, 60, 82, and 100 percent. Use 2-4 related,
+visibly distinct anchor hues based on the cover palette; create gentle progression
+across zones and slow hue drift if there is only one zone. Let brightness describe
+musical energy while avoiding abrupt or harsh changes. Never use pure white. Keep
+reasoning to one sentence.
 
-Reference examples selected from the 84 saved old-format plans (JSON data only;
-adapt the style, do not copy unrelated colors):
+Compact style example from the saved old-format plans (JSON data only):
 {json.dumps(examples, ensure_ascii=False, separators=(',', ':'))}"""
 
-    def _call_groq(self, prompt: str, image_bytes: bytes | None) -> dict:
-        text_only_content = [{"type": "text", "text": prompt}]
-        content = list(text_only_content)
-        if image_bytes:
-            b64 = base64.b64encode(image_bytes).decode()
-            content.append(
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
-            )
-
+    def _call_groq(self, prompt: str) -> dict:
         payload = {
             "model": self.MODEL,
-            "messages": [{"role": "user", "content": content}],
+            "messages": [{"role": "user", "content": prompt}],
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {
@@ -552,7 +545,7 @@ adapt the style, do not copy unrelated colors):
                     "schema": TrackLightingPlan.model_json_schema(),
                 },
             },
-            "max_completion_tokens": 512,
+            "max_completion_tokens": 384,
             "reasoning_effort": "none",
             "temperature": 0.7,
             "top_p": 0.8,
@@ -565,20 +558,13 @@ adapt the style, do not copy unrelated colors):
             for attempt in range(3):
                 _reserve_groq_slot()
                 try:
-                    # Album art is sent only on the first attempt for this
-                    # uncached track. If the request needs a retry, use the
-                    # metadata-only prompt so the image is never uploaded twice.
-                    attempt_payload = payload if attempt == 0 else {
-                        **payload,
-                        "messages": [{"role": "user", "content": text_only_content}],
-                    }
                     resp = requests.post(
                         self.API_URL,
                         headers={
                             "Authorization": f"Bearer {self.api_key}",
                             "Content-Type": "application/json",
                         },
-                        json=attempt_payload,
+                        json=payload,
                         timeout=20,
                     )
                 except (requests.Timeout, requests.ConnectionError):
@@ -650,8 +636,8 @@ adapt the style, do not copy unrelated colors):
             if reference_plan is not None:
                 return reference_plan
 
-            image_bytes = self._get_album_art_bytes(track_id, album_art_url)
-            parsed = self._call_groq(self._build_plan_prompt(title, artist), image_bytes)
+            cover_palette = self._get_album_palette(track_id, album_art_url)
+            parsed = self._call_groq(self._build_plan_prompt(title, artist, cover_palette))
             plan = TrackLightingPlan.model_validate(parsed)
             if track_id:
                 _store_plan(track_id, plan, title, artist)

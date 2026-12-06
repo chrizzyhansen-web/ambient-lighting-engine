@@ -34,7 +34,7 @@ computer and adds no Groq requests.
 </div>
 <div class="step">
 <h4>3. A Groq API key</h4>
-<p>Get a key at <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a>. Groq sees track metadata and a small, compressed album image, not the song audio. Local audio response uses the existing plan and makes no extra AI calls.</p>
+<p>Get a key at <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a>. Groq sees track metadata and four dominant colors extracted locally from the cover, not the image or song audio. Local audio response uses the existing plan and makes no extra AI calls.</p>
 </div>
 <div class="step">
 <h4>4. A Govee API key and device details</h4>
@@ -180,7 +180,7 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 <h3>3. AI lighting with Groq</h3>
 <div class="step">
 <h4>Groq</h4>
-<p>Get an API key from console.groq.com/keys. For a new track, the app sends title, artist, and the cover resized to at most 96×96 pixels and recompressed as a quality-40 JPEG. Groq returns one full-song plan: six timed color keyframes plus palette anchors. The audio listener runs locally and adds no Groq requests or tokens.</p>
+<p>Get an API key from console.groq.com/keys. For a new track, the app extracts four dominant colors from the album cover locally, then sends Groq the color codes and song metadata. It never uploads the cover image or audio. Groq returns one full-song plan: six timed color keyframes plus palette anchors. The audio listener runs locally and adds no Groq requests or tokens.</p>
 </div>
 <div class="step">
 <h4>Live song response</h4>

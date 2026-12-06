@@ -103,9 +103,9 @@ run.
    [console.groq.com/keys](https://console.groq.com/keys). Groq analyzes track
    metadata and album art and returns a full-song keyframe plan. The song audio stays
    local and never goes to Groq. Plans are saved in compressed `song_lighting_cache.json.gz` and
-   reused when the same Spotify track plays again. Before its first AI request,
-   the cover is reduced to at most 96×96 pixels and recompressed as a low-quality
-   JPEG (quality 40) to preserve dominant colors with a smaller upload.
+   reused when the same Spotify track plays again. Cover art is analyzed locally
+   into four dominant colors; Groq receives those color codes and song metadata,
+   never the image or audio.
 3. **Govee** — paste your API key (used only for a read-only capabilities lookup), plus
    your device's MAC-style ID and model/SKU (e.g. `H619B`). Enable **LAN
    Control** for the device in the Govee Home app and keep it on the same
