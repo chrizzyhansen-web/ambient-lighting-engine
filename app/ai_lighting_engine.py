@@ -32,7 +32,7 @@ _GROQ_REQUEST_LOCK = threading.RLock()
 _PLAN_CACHE: dict[str, dict] | None = None
 _REFERENCE_PLANS: dict[str, dict] | None = None
 _GROQ_REQUEST_TIMES: deque[float] = deque()
-_LOCAL_REQUESTS_PER_MINUTE = 2
+_LOCAL_REQUESTS_PER_MINUTE = 6
 
 
 class SegmentColor(BaseModel):
@@ -288,8 +288,8 @@ def _remember_song_title(track_id: str, title: str, artist: str) -> None:
             _write_plan_cache_unlocked()
 
 
-def _reserve_groq_slot() -> None:
-    """Locally cap Groq calls per rolling minute to avoid request bursts."""
+def _reserve_groq_slot(max_wait_seconds: float = 5.0) -> None:
+    """Pace local calls without letting a queued plan stall the engine."""
     while True:
         now = time.monotonic()
         while _GROQ_REQUEST_TIMES and now - _GROQ_REQUEST_TIMES[0] >= 60:
@@ -297,7 +297,13 @@ def _reserve_groq_slot() -> None:
         if len(_GROQ_REQUEST_TIMES) < _LOCAL_REQUESTS_PER_MINUTE:
             _GROQ_REQUEST_TIMES.append(now)
             return
-        time.sleep(max(0.05, 60 - (now - _GROQ_REQUEST_TIMES[0])))
+        wait_seconds = 60 - (now - _GROQ_REQUEST_TIMES[0])
+        if wait_seconds > max_wait_seconds:
+            raise RuntimeError(
+                f"Local Groq pacing limit reached; next request slot is in "
+                f"about {math.ceil(wait_seconds)} seconds."
+            )
+        time.sleep(min(0.25, max(0.05, wait_seconds)))
 
 
 def _groq_rate_limit_message(response: requests.Response) -> str:

@@ -343,6 +343,9 @@ def _loop(cfg: dict):
                     and next_id and next_id != track.get("track_id")
                     and next_id not in prefetched_track_ids
                     and not lighting.has_plan(next_id)
+                    and current_plan is not None
+                    and pending_future is None
+                    and not any(not future.done() for future in prefetched_futures.values())
                     and next_track.get("title")):
                 prefetched_futures[next_id] = _pipeline_executor.submit(
                     lighting.get_plan,
@@ -498,12 +501,15 @@ def _loop(cfg: dict):
                 status["loading"] = True
                 now = time.time()
                 # Give up waiting after the AI call's time budget plus slack.
-                if time.time() - pending_started_at > 25:
+                if time.time() - pending_started_at > 35:
                     current_decision = _fallback_decision(remaining_min)
                     current_frame = None
                     status["last_decision"] = current_decision.model_dump()
                     status["last_decision"]["brightness_pct"] = govee.max_brightness_pct
-                    status["last_error"] = "Pipeline never returned — using fallback colors."
+                    status["last_error"] = (
+                        "Lighting plan is still running after 35 seconds; "
+                        "showing fallback colors while it finishes."
+                    )
                     if is_our_paused_track:
                         spicetify_bridge.set_pending_command("resume")
                         we_paused_track_id = None
