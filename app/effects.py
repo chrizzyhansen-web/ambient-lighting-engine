@@ -187,6 +187,14 @@ ACCENT_HUE_SHIFT = 125.0   # contrasting, but blended into the song palette
 ACCENT_LIFT = 0.30         # how much lightness it adds, vs 1.0 for a sweep
 SUBTLE_CHANGE_DEG = 25.0
 
+# Beat hits use a separate, faster crest. The older song-change accent lasts
+# long enough to blur successive beats together; this one crosses the strip
+# in under half a second and only shifts color locally.
+BEAT_DURATION = 0.38
+BEAT_WIDTH = 0.18
+BEAT_HUE_SHIFT = 68.0
+BEAT_LIFT = 0.18
+
 
 # ---- Glitch --------------------------------------------------------------
 #
@@ -324,6 +332,20 @@ def _accent_contribution(age: float, position: float, strength: float,
     crest = math.exp(-4.0 * offset * offset)
     fade = 1.0 - (age / ACCENT_DURATION) ** 2
     return strength * crest * fade
+
+
+def _beat_contribution(age: float, position: float, strength: float,
+                       flow: float = 0.0) -> float:
+    """A quick color crest that travels from one end of the strip to the other."""
+    if age < 0.0 or age > BEAT_DURATION:
+        return 0.0
+    progress = age / BEAT_DURATION
+    centre = -BEAT_WIDTH + progress * (1.0 + 2.0 * BEAT_WIDTH)
+    offset = (position + _EVENT_FLOW * flow - centre) / BEAT_WIDTH
+    crest = math.exp(-4.0 * offset * offset)
+    # Keep the far end nearly as visible as the first; the color pulse should
+    # travel along the strip rather than fade out halfway through.
+    return strength * crest * (1.0 - 0.25 * progress)
 
 
 def palette_difference(
@@ -705,6 +727,7 @@ class EffectEngine:
             boost = 0.0
             glitch = 0.0
             accent = 0.0
+            beat = 0.0
             white_mix = 0.0
             flicker_scale = 1.0
             for kind, started_at, strength in (events or []):
@@ -718,6 +741,9 @@ class EffectEngine:
                 elif kind == "accent":
                     accent = max(accent,
                                  _accent_contribution(t - started_at, position, strength, field))
+                elif kind == "beat":
+                    beat = max(beat,
+                               _beat_contribution(t - started_at, position, strength, field))
                 elif kind == "glitch":
                     glitch = max(
                         glitch,
@@ -757,6 +783,13 @@ class EffectEngine:
                 mix = min(1.0, accent * 1.25)
                 angle = _hue_lerp(angle, (angle + ACCENT_HUE_SHIFT) % 360.0, mix)
                 L += (_SWEEP_PEAK_L - L) * (ACCENT_LIFT * mix)
+
+            if beat > 0.0:
+                # A short, local hue and lightness change makes each detected
+                # hit travel visibly without flashing the whole strip white.
+                mix = min(0.82, beat * 1.4)
+                angle = _hue_lerp(angle, (angle + BEAT_HUE_SHIFT) % 360.0, mix)
+                L += (_SWEEP_PEAK_L - L) * (BEAT_LIFT * mix)
 
             if glitch > 0.0:
                 # Jump elsewhere in the SONG'S palette rather than to an

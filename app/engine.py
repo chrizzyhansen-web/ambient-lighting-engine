@@ -264,7 +264,7 @@ def _loop(cfg: dict):
     next_flicker_at = random.uniform(3.0, 7.0)
     next_lan_frame_at = animation_started_at
     last_audio_sweep_at = -999.0
-    last_audio_accent_at = -999.0
+    last_audio_beat_at = -999.0
     pause_water_active = False
     pause_water_started_at = 0.0
     next_pause_cloud_update_at = 0.0
@@ -584,18 +584,20 @@ def _loop(cfg: dict):
                     event for event in effect_events
                     if event[0] != "flicker"
                     and effect_time - event[1] <= (
-                        effects.ACCENT_DURATION if event[0] == "accent" else effects.SWEEP_DURATION
+                        effects.BEAT_DURATION if event[0] == "beat"
+                        else effects.ACCENT_DURATION if event[0] == "accent"
+                        else effects.SWEEP_DURATION
                     )
                 ]
                 if audio_live:
                     for onset_strength in audio_onsets:
-                        if (onset_strength >= 0.18
-                                and effect_time - last_audio_accent_at >= 0.30):
-                            # A gentle, color-only crest makes detected beats
-                            # visible without flashing the whole strip white.
-                            strength = 0.16 + 0.24 * min(1.0, onset_strength)
-                            effect_events.append(("accent", effect_time, strength))
-                            last_audio_accent_at = effect_time
+                        if (onset_strength >= 0.12
+                                and effect_time - last_audio_beat_at >= 0.24):
+                            # A short moving color pulse makes each beat land
+                            # clearly while staying inside the song palette.
+                            strength = 0.45 + 0.40 * min(1.0, onset_strength)
+                            effect_events.append(("beat", effect_time, strength))
+                            last_audio_beat_at = effect_time
                 render_profile = dict(current_profile)
                 if audio_live:
                     audio_energy = max(0.0, min(100.0, audio_state.energy))
