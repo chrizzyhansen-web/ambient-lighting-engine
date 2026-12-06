@@ -234,6 +234,7 @@ def _loop(cfg: dict):
     pending_future_track_id: str | None = None
     pending_started_at = 0.0
     prefetched_track_ids: set[str] = set()
+    prefetched_futures = {}
     next_cloud_update_at = 0.0
     last_cloud_flicker_start = 0.0
     cloud_flicker_restore_at = 0.0
@@ -316,10 +317,12 @@ def _loop(cfg: dict):
             # still playing so track changes normally need no wait.
             next_track = track.get("next_track") or {}
             next_id = next_track.get("track_id")
-            if (next_id and next_id != track.get("track_id")
+            if (track.get("is_playing")
+                    and next_id and next_id != track.get("track_id")
                     and next_id not in prefetched_track_ids
+                    and not lighting.has_plan(next_id)
                     and next_track.get("title")):
-                _pipeline_executor.submit(
+                prefetched_futures[next_id] = _pipeline_executor.submit(
                     lighting.get_plan,
                     title=next_track.get("title", ""),
                     artist=next_track.get("artist", ""),
@@ -329,6 +332,7 @@ def _loop(cfg: dict):
                 prefetched_track_ids.add(next_id)
                 if len(prefetched_track_ids) > 2000:
                     prefetched_track_ids.clear()
+                    prefetched_futures.clear()
 
             # Normally "not playing" just means skip this tick — except when
             # WE are the one who paused it (holding it still while its first
@@ -410,14 +414,19 @@ def _loop(cfg: dict):
                     spicetify_bridge.set_pending_command("pause")
             if track_changed:
                 stale_future = pending_future is not None and pending_future_track_id != track["track_id"]
-                if pending_future is None or pending_future.done() or (track_changed and stale_future):
-                    pending_future = _pipeline_executor.submit(
-                        lighting.get_plan,
-                        title=track["title"],
-                        artist=track["artist"],
-                        album_art_url=track["album_art_url"],
-                        track_id=track["track_id"],
-                    )
+                if pending_future is None or (track_changed and stale_future):
+                    # Reuse an existing queued-plan future for this track.
+                    # Otherwise a failed prefetch (such as a 429) would be
+                    # immediately requested again when the track starts.
+                    pending_future = prefetched_futures.pop(track["track_id"], None)
+                    if pending_future is None:
+                        pending_future = _pipeline_executor.submit(
+                            lighting.get_plan,
+                            title=track["title"],
+                            artist=track["artist"],
+                            album_art_url=track["album_art_url"],
+                            track_id=track["track_id"],
+                        )
                     pending_future_track_id = track["track_id"]
                     pending_started_at = time.time()
             # Sample the old continuous keyframe curve at the current song

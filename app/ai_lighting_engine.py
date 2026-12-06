@@ -169,8 +169,8 @@ def _get_reference_plan(track_id: str) -> TrackLightingPlan | None:
     return None
 
 
-def _reference_examples(title: str, artist: str, limit: int = 3) -> list[dict]:
-    """Return a few similar old plans as compact examples for prompt guidance."""
+def _reference_examples(title: str, artist: str, limit: int = 1) -> list[dict]:
+    """Return one small example so reference guidance uses fewer input tokens."""
     references = _load_reference_plans()
 
     def words(value: str) -> set[str]:
@@ -194,11 +194,12 @@ def _reference_examples(title: str, artist: str, limit: int = 3) -> list[dict]:
         # Prefer populated, varied examples if metadata provides no match.
         score += min(len(plan.anchor_hues), 4) * 0.002
         compact = {
-            "mood_and_palette": plan.reasoning[:200],
-            "anchor_hues": [round(hue, 1) for hue in plan.anchor_hues[:4]],
+            "mood_and_palette": plan.reasoning[:120],
+            "anchor_hues": [round(hue) for hue in plan.anchor_hues[:3]],
             "keyframes": [[round(frame.at_pct), round(frame.hue_deg),
                            round(frame.hue_spread_deg), frame.saturation_pct,
-                           frame.brightness_pct] for frame in plan.keyframes[:6]],
+                           frame.brightness_pct]
+                          for frame in (plan.keyframes[0], plan.keyframes[len(plan.keyframes) // 2], plan.keyframes[-1])],
         }
         ranked.append((score, compact))
     ranked.sort(key=lambda item: item[0], reverse=True)
@@ -289,7 +290,7 @@ def _remember_song_title(track_id: str, title: str, artist: str) -> None:
 
 
 def _reserve_groq_slot() -> None:
-    """Locally cap calls at two image requests per rolling minute."""
+    """Locally cap Groq calls per rolling minute to avoid request bursts."""
     while True:
         now = time.monotonic()
         while _GROQ_REQUEST_TIMES and now - _GROQ_REQUEST_TIMES[0] >= 60:
@@ -298,6 +299,42 @@ def _reserve_groq_slot() -> None:
             _GROQ_REQUEST_TIMES.append(now)
             return
         time.sleep(max(0.05, 60 - (now - _GROQ_REQUEST_TIMES[0])))
+
+
+def _groq_rate_limit_message(response: requests.Response) -> str:
+    """Keep Groq's 429 explanation and reset headers visible in the dashboard."""
+    parts = ["Groq rate limit reached (HTTP 429)."]
+    try:
+        body = response.json()
+        error = body.get("error", {}) if isinstance(body, dict) else {}
+        if isinstance(error, dict):
+            detail = str(error.get("message") or "")
+            error_type = error.get("type") or error.get("code")
+            if error_type:
+                parts.append(f"Type: {str(error_type)[:100]}.")
+        elif error:
+            detail = str(error)
+        else:
+            detail = ""
+        if detail:
+            parts.append(detail[:500])
+    except (ValueError, requests.RequestException):
+        pass
+
+    header_names = (
+        ("Retry after", "retry-after"),
+        ("Daily request limit", "x-ratelimit-limit-requests"),
+        ("Requests remaining today", "x-ratelimit-remaining-requests"),
+        ("Daily request reset", "x-ratelimit-reset-requests"),
+        ("Token limit per minute", "x-ratelimit-limit-tokens"),
+        ("Tokens remaining this minute", "x-ratelimit-remaining-tokens"),
+        ("Token reset", "x-ratelimit-reset-tokens"),
+    )
+    for label, name in header_names:
+        value = response.headers.get(name)
+        if value:
+            parts.append(f"{label}: {value}")
+    return " ".join(parts)
 
 
 # Groq JSON mode guarantees valid JSON, not this application's specific shape,
@@ -318,8 +355,8 @@ exactly these keys:
 class _BaseLightingEngine:
     """Shared album-art downsampling/caching and prompt-building."""
 
-    ART_MAX_DIMENSION = 128
-    ART_JPEG_QUALITY = 45
+    ART_MAX_DIMENSION = 96
+    ART_JPEG_QUALITY = 40
 
     def __init__(self, segment_count: int = 0):
         self.segment_count = segment_count
@@ -515,15 +552,15 @@ adapt the style, do not copy unrelated colors):
                     "schema": TrackLightingPlan.model_json_schema(),
                 },
             },
-            "max_completion_tokens": 1024,
+            "max_completion_tokens": 512,
             "reasoning_effort": "none",
             "temperature": 0.7,
             "top_p": 0.8,
             "presence_penalty": 1.5,
         }
 
-        # Two image-bearing plans per rolling minute leaves headroom under
-        # Qwen 3.8's base 8K TPM limit. The shared lock prevents worker bursts.
+        # The local cap and lock smooth this app's own requests. Groq limits
+        # are shared across the account, so another app can still cause a 429.
         with _GROQ_REQUEST_LOCK:
             for attempt in range(3):
                 _reserve_groq_slot()
@@ -551,17 +588,10 @@ adapt the style, do not copy unrelated colors):
                     continue
 
                 if resp.status_code == 429:
-                    if attempt >= 2:
-                        resp.raise_for_status()
-                    retry_after = resp.headers.get("Retry-After")
-                    try:
-                        delay = float(retry_after) if retry_after is not None else 5.0
-                    except ValueError:
-                        delay = 5.0
-                    if delay > 25:
-                        resp.raise_for_status()
-                    time.sleep(delay + random.uniform(0.05, 0.25))
-                    continue
+                    # Do not amplify a limit response with another request.
+                    # Report the provider's reset details and let the engine
+                    # use its safe fallback for this track.
+                    raise RuntimeError(_groq_rate_limit_message(resp))
 
                 if 500 <= resp.status_code < 600:
                     if attempt >= 2:

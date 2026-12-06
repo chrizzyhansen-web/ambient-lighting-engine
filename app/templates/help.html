@@ -180,7 +180,7 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 <h3>3. AI lighting with Groq</h3>
 <div class="step">
 <h4>Groq</h4>
-<p>Get an API key from console.groq.com/keys. For a new track, the app sends title, artist, and the cover resized to at most 128×128 pixels and recompressed as a quality-45 JPEG. The image is attached once on the first request; retries omit it. Groq returns one full-song plan: six timed color keyframes plus palette anchors. The audio listener runs locally and adds no Groq requests or tokens.</p>
+<p>Get an API key from console.groq.com/keys. For a new track, the app sends title, artist, and the cover resized to at most 96×96 pixels and recompressed as a quality-40 JPEG. Groq returns one full-song plan: six timed color keyframes plus palette anchors. The audio listener runs locally and adds no Groq requests or tokens.</p>
 </div>
 <div class="step">
 <h4>Live song response</h4>
@@ -188,7 +188,7 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 </div>
 <div class="step">
 <h4>Plan cache, archived references, and preloading</h4>
-<p>New plans are stored in compressed <code>song_lighting_cache.json.gz</code>, keyed by Spotify track ID, then sampled locally throughout replays. The separate <code>track_plans.json.gz</code> archive holds 84 old-format plans: a matching Spotify ID reuses its exact archived plan, while new songs can receive up to three examples chosen by title/artist word overlap with the examples' descriptions. That matching is a heuristic; it is prompt guidance, not model fine-tuning. Spotify's next queued track is preloaded when available. Groq requests are serialized and locally limited to two per rolling minute.</p>
+<p>New plans are stored in compressed <code>song_lighting_cache.json.gz</code>, keyed by Spotify track ID, then sampled locally throughout replays. The separate <code>track_plans.json.gz</code> archive holds 84 old-format plans: a matching Spotify ID reuses its exact archived plan, while new songs can receive one compact example selected by title/artist word overlap with the examples' descriptions. That matching is a heuristic; it is prompt guidance, not model fine-tuning. The uncached next queued track is preloaded only while Spotify is playing, and its in-flight request is reused when that track starts. Groq requests are serialized and locally limited to two per rolling minute. A 429 message includes the provider's reset details when available.</p>
 </div>
 <div class="step">
 <h4>Paused playback and errors</h4>
