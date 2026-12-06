@@ -87,7 +87,7 @@ _WEIGHT_BREATH = 0.45
 # A faster, finer layer that only appears as energy climbs. This is the
 # "rougher when the song gets more intense" part: at rest it contributes
 # nothing, and by full energy it adds visible grain and movement.
-_GRAIN_LAYER = (2.3, 0.170, 0.55)
+_GRAIN_LAYER = (2.3, 0.140, 0.35)
 
 # Speed multiplier from calm to intense. The rest value is deliberately well
 # under 1: a cosy passage should be something you notice has changed rather
@@ -121,7 +121,7 @@ _MIN_VISIBLE_RGB_CHANNEL = 128
 # How far the wave field shifts a segment's position along the palette. This
 # is the movement you actually see in the colours; the strip's own length
 # supplies the gradient underneath it.
-_FIELD_TRAVEL = 0.28
+_FIELD_TRAVEL = 0.34
 
 # A slow drift of the WHOLE strip along the palette, on top of the waves.
 # THIS is what stops the strip looking like it is stuck in one animation.
@@ -158,8 +158,8 @@ _PALETTE_DRIFT_2 = 0.0011
 # stateless per frame and a frame is still reproducible from (time, plan,
 # events).
 
-SWEEP_DURATION = 1.15      # seconds for a wave to cross the whole strip
-SWEEP_WIDTH = 0.30         # how much of the strip the crest covers at once
+SWEEP_DURATION = 1.30      # seconds for a wave to cross the whole strip
+SWEEP_WIDTH = 0.34         # broad, soft crests read more like a liquid swell
 SHIFT_DURATION = 0.85      # seconds to cross-fade from an old palette to a new
 
 
@@ -181,9 +181,9 @@ SHIFT_DURATION = 0.85      # seconds to cross-fade from an old palette to a new
 # palette behind. Brightness is deliberately NOT the lever — a brighter flash
 # is what the ordinary wave already does, so repeating it louder would read as
 # the same event twice rather than a different one.
-ACCENT_DURATION = 1.45     # a touch slower than a sweep, so it reads as deliberate
-ACCENT_WIDTH = 0.34
-ACCENT_HUE_SHIFT = 150.0   # degrees away from whatever the palette is doing
+ACCENT_DURATION = 1.70     # slow enough to flow, while still marking the beat
+ACCENT_WIDTH = 0.40
+ACCENT_HUE_SHIFT = 125.0   # contrasting, but blended into the song palette
 ACCENT_LIFT = 0.30         # how much lightness it adds, vs 1.0 for a sweep
 SUBTLE_CHANGE_DEG = 25.0
 
@@ -289,7 +289,7 @@ def _sweep_centre(age: float) -> float:
 # position makes its front bulge where the flow is ahead and lag where it is
 # behind. The crest is still one connected front — this is a displacement of
 # a smooth field, not noise — it just isn't a ruler-straight one.
-_EVENT_FLOW = 0.16
+_EVENT_FLOW = 0.24
 
 
 def _sweep_contribution(age: float, position: float, strength: float,
@@ -359,10 +359,10 @@ def palette_difference(
 # "flowing" from "scrolling". One level of warping is plenty here; IQ stacks
 # several for 2D textures, but a 15-segment strip has nowhere near the spatial
 # resolution to show a second level.
-_WARP_CYCLES = 0.53
-_WARP_SPEED = 0.011
-_WARP_AT_REST = 0.20
-_WARP_AT_PEAK = 0.34
+_WARP_CYCLES = 0.46
+_WARP_SPEED = 0.009
+_WARP_AT_REST = 0.26
+_WARP_AT_PEAK = 0.42
 
 
 def _warp(position: float, t: float, energy: float) -> float:
