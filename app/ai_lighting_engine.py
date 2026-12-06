@@ -76,8 +76,8 @@ class TrackLightingPlan(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # Three-point plans from the old cache remain valid; newly generated plans
-    # are asked for six keyframes to preserve the richer original structure.
+    # Plans from the old cache remain valid; new plans use four keyframes to
+    # keep the AI response compact while local interpolation stays continuous.
     keyframes: list[LightingKeyframe] = Field(min_length=3, max_length=8)
     anchor_hues: list[float] = Field(max_length=4)
     reasoning: str
@@ -342,6 +342,14 @@ def _groq_rate_limit_message(response: requests.Response) -> str:
     return " ".join(parts)
 
 
+class GroqRateLimitError(RuntimeError):
+    """A provider quota error with its advertised retry delay, if available."""
+
+    def __init__(self, message: str, retry_after_seconds: float | None):
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
 # Groq JSON mode guarantees valid JSON, not this application's specific shape,
 # so the required fields are also spelled out in the prompt.
 JSON_SHAPE_INSTRUCTIONS = """
@@ -518,26 +526,18 @@ class GroqLightingEngine(_BaseLightingEngine):
         self.api_key = api_key
 
     def _build_plan_prompt(self, title: str, artist: str, cover_palette: list[str]) -> str:
-        examples = _reference_examples(title, artist)
-        return f"""You are the lighting planner for a Spotify-synced Govee LED visualizer.
-Create one cohesive, continuous lighting plan for the entire song from its title,
-artist, and the dominant colors extracted locally from its album cover. The audio
-listener adjusts the plan locally as the song plays; do not claim to hear audio.
-Use the saved plan below only as a compact style example, choosing colors for this
-song's own cover palette and metadata.
+        return f"""Plan the full song's lighting from its title, artist, and dominant
+colors extracted locally from the album cover. The audio listener adjusts this plan
+locally during playback; do not claim to hear audio.
 
 Track: {json.dumps(title)} — {json.dumps(artist)}
 Cover palette: {json.dumps(cover_palette, separators=(',', ':'))}
 Color zones: {self.segment_count} (0 means solid-color only).
 
-Make 6 smooth keyframes at 0, 18, 38, 60, 82, and 100 percent. Use 2-4 related,
-visibly distinct anchor hues based on the cover palette; create gentle progression
-across zones and slow hue drift if there is only one zone. Let brightness describe
-musical energy while avoiding abrupt or harsh changes. Never use pure white. Keep
-reasoning to one sentence.
-
-Compact style example from the saved old-format plans (JSON data only):
-{json.dumps(examples, ensure_ascii=False, separators=(',', ':'))}"""
+Make four smooth keyframes at 0, 33, 67, and 100 percent. Use 2-4 related, visibly
+distinct anchor hues based on the cover palette. Create a gentle progression across
+zones, or slow hue drift with one zone. Let brightness describe musical energy while
+avoiding abrupt changes. Never use pure white. Keep reasoning to one short sentence."""
 
     def _call_groq(self, prompt: str) -> dict:
         payload = {
@@ -551,7 +551,7 @@ Compact style example from the saved old-format plans (JSON data only):
                     "schema": TrackLightingPlan.model_json_schema(),
                 },
             },
-            "max_completion_tokens": 384,
+            "max_completion_tokens": 256,
             "reasoning_effort": "none",
             "temperature": 0.7,
             "top_p": 0.8,
@@ -591,7 +591,9 @@ Compact style example from the saved old-format plans (JSON data only):
                     if attempt == 0 and retry_delay is not None and 0 <= retry_delay <= 2:
                         time.sleep(retry_delay + random.uniform(0.1, 0.3))
                         continue
-                    raise RuntimeError(_groq_rate_limit_message(resp))
+                    raise GroqRateLimitError(
+                        _groq_rate_limit_message(resp), retry_delay,
+                    )
 
                 if 500 <= resp.status_code < 600:
                     if attempt >= 2:

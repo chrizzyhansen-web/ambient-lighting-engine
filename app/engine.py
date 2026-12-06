@@ -251,6 +251,8 @@ def _loop(cfg: dict):
     pending_future: concurrent.futures.Future | None = None
     pending_future_track_id: str | None = None
     pending_started_at = 0.0
+    retry_track_id: str | None = None
+    retry_after_at = 0.0
     prefetched_track_ids: set[str] = set()
     prefetched_futures = {}
     next_cloud_update_at = 0.0
@@ -335,11 +337,12 @@ def _loop(cfg: dict):
                 continue
 
             # The Spicetify bridge supplies the first item in the Spotify
-            # queue. Generate its song-long keyframe plan while this track is
-            # still playing so track changes normally need no wait.
+            # queue. Prefetch near the end so skipped songs do not spend a
+            # Groq request and the next track's plan is ready in time.
             next_track = track.get("next_track") or {}
             next_id = next_track.get("track_id")
             if (track.get("is_playing")
+                    and float(track.get("progress_pct") or 0) >= 75
                     and next_id and next_id != track.get("track_id")
                     and next_id not in prefetched_track_ids
                     and not lighting.has_plan(next_id)
@@ -427,6 +430,9 @@ def _loop(cfg: dict):
 
             if track_changed:
                 current_track_id = track["track_id"]
+                if retry_track_id != current_track_id:
+                    retry_track_id = None
+                    retry_after_at = 0.0
                 current_plan = None
                 current_decision = None  # hold the existing lights while the first plan resolves
                 status["loading_track_id"] = track["track_id"]
@@ -454,6 +460,23 @@ def _loop(cfg: dict):
                         )
                     pending_future_track_id = track["track_id"]
                     pending_started_at = time.time()
+            elif (pending_future is None
+                    and current_plan is None
+                    and retry_track_id == track["track_id"]
+                    and retry_after_at > 0
+                    and time.monotonic() >= retry_after_at):
+                # A provider 429 is temporary: keep showing the fallback and
+                # retry this same song once Groq's advertised window expires.
+                pending_future = _pipeline_executor.submit(
+                    lighting.get_plan,
+                    title=track["title"],
+                    artist=track["artist"],
+                    album_art_url=track["album_art_url"],
+                    track_id=track["track_id"],
+                )
+                pending_future_track_id = track["track_id"]
+                pending_started_at = time.time()
+                retry_after_at = 0.0
             # Sample the old continuous keyframe curve at the current song
             # position; this does not call Groq and follows each section smoothly.
             if current_plan is not None:
@@ -477,9 +500,18 @@ def _loop(cfg: dict):
                         status["last_decision"] = current_decision.model_dump()
                         status["last_decision"]["brightness_pct"] = govee.max_brightness_pct
                         status["last_error"] = None
+                        retry_track_id = None
+                        retry_after_at = 0.0
                 except Exception as e:
                     if result_is_current:
                         status["last_error"] = f"{e}\n{traceback.format_exc(limit=2)}"
+                        retry_delay = getattr(e, "retry_after_seconds", None)
+                        if retry_delay is not None and retry_delay > 0:
+                            retry_track_id = track["track_id"]
+                            retry_after_at = time.monotonic() + retry_delay + 0.5
+                        else:
+                            retry_track_id = None
+                            retry_after_at = 0.0
                         if current_decision is None:
                             current_decision = _fallback_decision(remaining_min)
                             current_frame = None
