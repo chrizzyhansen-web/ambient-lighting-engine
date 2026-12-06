@@ -5,6 +5,7 @@ title Ambient Lighting Engine Updater
 set "APP_HOME=%LOCALAPPDATA%\AmbientLightingEngine"
 set "APP_DIR=%APP_HOME%\program"
 set "DATA_DIR=%APP_HOME%\data"
+set "LOCAL_SOURCE=%~dp0."
 set "UPDATE_ID=%RANDOM%-%RANDOM%"
 set "ZIP_FILE=%TEMP%\ambient-lighting-engine-%UPDATE_ID%.zip"
 set "STAGE_DIR=%TEMP%\ambient-lighting-engine-%UPDATE_ID%"
@@ -24,7 +25,7 @@ rem Seed an unversioned managed folder from this complete local source copy.
 rem This keeps newer local files usable while GitHub is still behind.
 if not exist "%APP_DIR%\VERSION.txt" if exist "%~dp0VERSION.txt" (
     echo Installing the app files already in this folder...
-    robocopy "%~dp0" "%APP_DIR%" /E /NFL /NDL /NJH /NJS /NP /XD .git __pycache__ tests data /XF config.json song_lighting_cache.json.gz track_plans.json.gz track_plans.json
+    robocopy "%LOCAL_SOURCE%" "%APP_DIR%" /E /NFL /NDL /NJH /NJS /NP /XD .git __pycache__ tests data /XF config.json song_lighting_cache.json.gz track_plans.json.gz track_plans.json
     if errorlevel 8 (
         echo Could not copy the app files.
         pause
