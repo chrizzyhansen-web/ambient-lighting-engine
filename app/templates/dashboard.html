@@ -92,7 +92,7 @@ async function poll() {
     } else if (s.audio_listener_ready) {
       const source = s.audio_device || 'Spotify app audio';
       audioLine.textContent = s.audio_live
-        ? 'Song response: listening on ' + source + ' · energy ' + Math.round(s.audio_energy) + '%'
+        ? 'Song response: listening on ' + source + ' · energy ' + Math.round(s.audio_energy) + '% · fast ' + Math.round(s.audio_intensity) + '%'
         : 'Song response: capture ready on ' + source + ' · waiting for sound';
     } else {
       audioLine.textContent = 'Song response unavailable: ' + (s.audio_error || 'starting audio capture');

@@ -133,12 +133,11 @@ def _effect_profile(decision, anchor_hues: list[float] | None = None, hue_spread
 def _audio_motion_energy(energy_pct: float) -> float:
     """Lift quiet music into visible motion and cap strong passages gently.
 
-    The analyser has already smoothed the signal. A square-root response
-    makes its lower half more useful without making beat-to-beat changes
-    jump, and the 80% ceiling leaves headroom for eye comfort.
+    A square-root response makes quiet passages visibly move. The 30–80 range
+    leaves a motion floor for calm music and headroom for eye comfort.
     """
     normalized = max(0.0, min(100.0, float(energy_pct))) / 100.0
-    return 20.0 + 60.0 * (normalized ** 0.5)
+    return 30.0 + 50.0 * (normalized ** 0.5)
 
 
 def _cloud_palette_groups(frame: list[int], max_groups: int = 3) -> list[dict]:
@@ -263,6 +262,7 @@ def _loop(cfg: dict):
     next_flicker_at = random.uniform(3.0, 7.0)
     next_lan_frame_at = animation_started_at
     last_audio_sweep_at = -999.0
+    last_audio_accent_at = -999.0
     pause_water_active = False
     pause_water_started_at = 0.0
     next_pause_cloud_update_at = 0.0
@@ -297,6 +297,9 @@ def _loop(cfg: dict):
     while not _stop_event.is_set():
         try:
             audio_state, audio_live = _sync_audio_status()
+            # Keep the analyser's fast transient queue drained at render rate;
+            # unlike the slow energy value, these are the beat-level events.
+            audio_onsets = audio_listener.pop_onsets()
             remaining_min = None
             if timer_ends_at is not None:
                 remaining_min = (timer_ends_at - time.time()) / 60
@@ -541,18 +544,32 @@ def _loop(cfg: dict):
                 effect_time = time.monotonic() - animation_started_at
                 effect_events = [
                     event for event in effect_events
-                    if event[0] != "flicker" and effect_time - event[1] <= effects.SWEEP_DURATION
+                    if event[0] != "flicker"
+                    and effect_time - event[1] <= (
+                        effects.ACCENT_DURATION if event[0] == "accent" else effects.SWEEP_DURATION
+                    )
                 ]
+                if audio_live:
+                    for onset_strength in audio_onsets:
+                        if (onset_strength >= 0.18
+                                and effect_time - last_audio_accent_at >= 0.30):
+                            # A gentle, color-only crest makes detected beats
+                            # visible without flashing the whole strip white.
+                            strength = 0.16 + 0.24 * min(1.0, onset_strength)
+                            effect_events.append(("accent", effect_time, strength))
+                            last_audio_accent_at = effect_time
                 render_profile = dict(current_profile)
                 if audio_live:
                     audio_energy = max(0.0, min(100.0, audio_state.energy))
-                    motion_energy = _audio_motion_energy(audio_energy)
-                    # The smoothed audio level drives the animation. Quiet
-                    # passages get a visible floor; loud passages are capped
-                    # before reaching speed, contrast, and lightness.
+                    audio_intensity = max(0.0, min(100.0, audio_state.intensity))
+                    sustained_motion = _audio_motion_energy(audio_energy)
+                    beat_motion = _audio_motion_energy(audio_intensity)
+                    # Sustained energy keeps the overall level calm; the fast
+                    # intensity envelope lets motion follow attacks promptly.
+                    motion_energy = 0.35 * sustained_motion + 0.65 * beat_motion
                     blended_energy = (
-                        0.25 * float(current_profile["energy_pct"])
-                        + 0.75 * motion_energy
+                        0.20 * float(current_profile["energy_pct"])
+                        + 0.80 * motion_energy
                     )
                     render_profile["energy_pct"] = min(80.0, blended_energy)
                     render_profile["palette_width_deg"] = (

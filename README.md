@@ -127,9 +127,10 @@ You can set:
   generate it again the next time that track plays.
 - **Poll interval** — how often the loop checks Spotify. This does not cause
   extra Groq calls; each track's keyframe plan is generated once and sampled locally.
-- **Live song response** — a local audio listener blends measured music energy
-  into that cached plan, lifting quiet passages and capping intense movement
-  for a gentler response. Strong section rises can sweep through its cover-art palette.
+- **Live song response** — a local audio listener blends sustained energy and
+  fast intensity into that cached plan. Detected musical attacks add gentle,
+  traveling color accents; calm passages keep a visible motion floor and intense
+  movement stays capped. Strong section rises can sweep through the cover palette.
   It captures Spotify's app audio only, keeps samples in memory, makes no extra
   Groq requests, and sends no audio to Groq. Other desktop sounds cannot affect it.
 - **Sleep timer** — minutes until lights force ultra-low-intensity warm
