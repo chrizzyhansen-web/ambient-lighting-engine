@@ -210,8 +210,27 @@ def _loop(cfg: dict):
 
     poll_interval = float(cfg.get("poll_interval_seconds") or 4)
 
-    govee.set_power(True)
-    govee.set_brightness(govee.max_brightness_pct)
+    try:
+        govee.set_power(True)
+        govee.set_brightness(govee.max_brightness_pct)
+    except Exception as exc:
+        # Startup LAN failures must not leave a dead worker marked as running,
+        # and must not fall through to cloud control.
+        status["last_error"] = f"{exc}\n{traceback.format_exc(limit=2)}"
+        status["running"] = False
+        _sync_govee_status()
+        try:
+            audio_listener.stop()
+        except Exception:
+            pass
+        try:
+            govee.close()
+        except Exception:
+            pass
+        with _runtime_settings_lock:
+            if _active_govee_client is govee:
+                _active_govee_client = None
+        return
     _sync_govee_status()
     effect_segment_count = govee.segment_count if govee.supports_independent_control else 1
     effect_renderer = effects.EffectEngine(effect_segment_count)

@@ -18,7 +18,9 @@ class GoveeClient:
         self.max_brightness_pct = max(1, min(100, int(max_brightness_pct)))
         self._headers = {"Govee-API-Key": api_key, "Content-Type": "application/json"}
         try:
-            self.lan = GoveeLanController(device_id, discover_timeout=2.0)
+            # Interface scans can take a few seconds on Wi-Fi; allow the
+            # device to answer before declaring local control unavailable.
+            self.lan = GoveeLanController(device_id, discover_timeout=5.0)
         except Exception:
             self.lan = None
         self._active_transport = "LAN" if self.lan_available else "LAN unavailable"
