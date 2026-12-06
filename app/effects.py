@@ -152,7 +152,7 @@ _PALETTE_DRIFT_2 = 0.0011
 # short run of segments from holding one near-identical color for long.
 _MIN_PALETTE_SPAN_DEG = 64.0
 _MOTION_HUE_SWING_DEG = 26.0
-_MOTION_HUE_PERIOD_S = 2.4
+_MOTION_HUE_PERIOD_S = 2.8
 _MOTION_SPATIAL_CYCLES = 2.0
 
 # ---- Transient events -------------------------------------------------------
@@ -197,8 +197,8 @@ SUBTLE_CHANGE_DEG = 25.0
 
 # Beat hits use a separate, faster crest. The older song-change accent lasts
 # long enough to blur successive beats together; this one crosses the strip
-# in under half a second and only shifts color locally.
-BEAT_DURATION = 0.38
+# in about half a second and only shifts color locally.
+BEAT_DURATION = 0.55
 BEAT_WIDTH = 0.18
 BEAT_HUE_SHIFT = 68.0
 BEAT_LIFT = 0.18
