@@ -11,6 +11,7 @@
     <span id="engine-state">Stopped</span>
   </div>
   <div id="govee-connection" style="color:var(--text-muted); font-size:12px; margin-bottom:14px;">Light control: not connected</div>
+  <div id="audio-response" style="color:var(--text-muted); font-size:12px; margin-bottom:14px;">Song response: waiting for engine</div>
   <form method="POST" action="/engine/start" id="start-form">
     <div class="row" style="margin-bottom:14px;">
       <button type="submit" id="start-btn">Start engine</button>
@@ -85,6 +86,17 @@ async function poll() {
       'Light control: ' + (s.govee_transport || 'not connected') +
       (s.govee_lan_available ? ' (LAN reachable)' : '') +
       (s.govee_independent_control ? ' · ' + s.govee_segment_count + ' independent zones' : ' · whole-light color');
+    const audioLine = document.getElementById('audio-response');
+    if (!s.running) {
+      audioLine.textContent = 'Song response: engine stopped';
+    } else if (s.audio_listener_ready) {
+      const source = s.audio_device || 'Spotify app audio';
+      audioLine.textContent = s.audio_live
+        ? 'Song response: listening on ' + source + ' · energy ' + Math.round(s.audio_energy) + '%'
+        : 'Song response: capture ready on ' + source + ' · waiting for sound';
+    } else {
+      audioLine.textContent = 'Song response unavailable: ' + (s.audio_error || 'starting audio capture');
+    }
     document.getElementById('start-btn').style.display = s.running ? 'none' : 'inline-block';
     document.getElementById('stop-btn').style.display = s.running ? 'inline-block' : 'none';
 

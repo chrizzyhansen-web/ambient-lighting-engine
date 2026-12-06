@@ -20,6 +20,7 @@ from spicetify_bridge import SpicetifyBridgeSource
 import spicetify_bridge
 from govee_client import GoveeClient, MAX_BRIGHTNESS_PCT
 from ai_lighting_engine import GroqLightingEngine
+from audio_listener import LoopbackListener
 import effects
 
 status = {
@@ -34,6 +35,12 @@ status = {
     "govee_lan_available": False,
     "govee_independent_control": False,
     "govee_segment_count": 0,
+    "audio_listener_ready": False,
+    "audio_live": False,
+    "audio_energy": 0.0,
+    "audio_intensity": 0.0,
+    "audio_device": None,
+    "audio_error": None,
 }
 
 _runtime_settings_lock = threading.RLock()
@@ -123,6 +130,17 @@ def _effect_profile(decision, anchor_hues: list[float] | None = None, hue_spread
     }
 
 
+def _audio_motion_energy(energy_pct: float) -> float:
+    """Lift quiet music into visible motion and cap strong passages gently.
+
+    The analyser has already smoothed the signal. A square-root response
+    makes its lower half more useful without making beat-to-beat changes
+    jump, and the 80% ceiling leaves headroom for eye comfort.
+    """
+    normalized = max(0.0, min(100.0, float(energy_pct))) / 100.0
+    return 20.0 + 60.0 * (normalized ** 0.5)
+
+
 def _cloud_palette_groups(frame: list[int], max_groups: int = 3) -> list[dict]:
     """Compress a rendered frame into a few contiguous cloud API updates."""
     if not frame:
@@ -166,12 +184,25 @@ def _loop(cfg: dict):
     with _runtime_settings_lock:
         _active_govee_client = govee
     lighting = _make_lighting_engine(cfg, govee.segment_count)
+    audio_listener = LoopbackListener(app_name="Spotify")
+    audio_listener.start()  # Spotify-only; failure leaves the AI song plan in control.
 
     def _sync_govee_status():
         status["govee_transport"] = govee.transport
         status["govee_lan_available"] = govee.lan_available
         status["govee_independent_control"] = govee.supports_independent_control
         status["govee_segment_count"] = govee.segment_count
+
+    def _sync_audio_status():
+        audio_state = audio_listener.get_state()
+        ready = audio_listener.available
+        status["audio_listener_ready"] = ready
+        status["audio_live"] = ready and audio_state.live
+        status["audio_energy"] = round(audio_state.energy, 1)
+        status["audio_intensity"] = round(audio_state.intensity, 1)
+        status["audio_device"] = audio_listener.device_name
+        status["audio_error"] = audio_listener.error
+        return audio_state, ready and audio_state.live
 
     sleep_minutes = float(cfg.get("sleep_timer_minutes") or 0)
     timer_ends_at = time.time() + sleep_minutes * 60 if sleep_minutes > 0 else None
@@ -211,6 +242,7 @@ def _loop(cfg: dict):
     flicker_events: list[tuple[str, float, float]] = []
     next_flicker_at = random.uniform(3.0, 7.0)
     next_lan_frame_at = animation_started_at
+    last_audio_sweep_at = -999.0
     pause_water_active = False
     pause_water_started_at = 0.0
     next_pause_cloud_update_at = 0.0
@@ -244,6 +276,7 @@ def _loop(cfg: dict):
 
     while not _stop_event.is_set():
         try:
+            audio_state, audio_live = _sync_audio_status()
             remaining_min = None
             if timer_ends_at is not None:
                 remaining_min = (timer_ends_at - time.time()) / 60
@@ -259,6 +292,7 @@ def _loop(cfg: dict):
                         govee.close()
                     except Exception:
                         pass
+                    audio_listener.stop()
                     return
                 if remaining_min > 15:
                     remaining_min = None  # only kicks in for the final 15 minutes
@@ -481,10 +515,36 @@ def _loop(cfg: dict):
                     event for event in effect_events
                     if event[0] != "flicker" and effect_time - event[1] <= effects.SWEEP_DURATION
                 ]
-                energy = float(current_profile["energy_pct"]) / 100.0
+                render_profile = dict(current_profile)
+                if audio_live:
+                    audio_energy = max(0.0, min(100.0, audio_state.energy))
+                    motion_energy = _audio_motion_energy(audio_energy)
+                    # The smoothed audio level drives the animation. Quiet
+                    # passages get a visible floor; loud passages are capped
+                    # before reaching speed, contrast, and lightness.
+                    blended_energy = (
+                        0.25 * float(current_profile["energy_pct"])
+                        + 0.75 * motion_energy
+                    )
+                    render_profile["energy_pct"] = min(80.0, blended_energy)
+                    render_profile["palette_width_deg"] = (
+                        float(current_profile["palette_width_deg"])
+                        * (0.88 + 0.17 * motion_energy / 100.0)
+                    )
+                    render_profile["saturation_pct"] = min(
+                        100.0,
+                        float(current_profile["saturation_pct"]) + 4.0 * motion_energy / 100.0,
+                    )
+                    # Announce sustained rises, not every beat, as a sweep
+                    # through the AI-selected cover palette.
+                    if (audio_state.surge_db >= 2.5
+                            and effect_time - last_audio_sweep_at >= 8.0):
+                        effect_events.append(("sweep", effect_time, 0.35 + 0.25 * motion_energy / 100.0))
+                        last_audio_sweep_at = effect_time
+                energy = float(render_profile["energy_pct"]) / 100.0
                 flicker_enabled = _get_runtime_settings()["flicker_enabled"]
                 if flicker_enabled and effect_time >= next_flicker_at:
-                    flicker_events.append(("flicker", effect_time, random.uniform(0.8, 2.4)))
+                    flicker_events.append(("flicker", effect_time, random.uniform(0.8, 1.6)))
                     # Shorter gaps as the music gets more energetic, while
                     # keeping the little neon failures occasional at rest.
                     interval_low = max(4.0, 8.0 - 4.0 * energy)
@@ -498,7 +558,7 @@ def _loop(cfg: dict):
                 if govee.lan_available:
                     rendered_frame = effect_renderer.render(
                         effect_time,
-                        **current_profile,
+                        **render_profile,
                         events=effect_events,
                         previous_hue_deg=(previous_profile["hue_deg"] if previous_profile else None),
                         previous_anchor_hues=(previous_profile["anchor_hues"] if previous_profile else None),
@@ -542,7 +602,7 @@ def _loop(cfg: dict):
                             govee.set_brightness(govee.max_brightness_pct)
                             rendered_frame = effect_renderer.render(
                                 effect_time,
-                                **current_profile,
+                                **render_profile,
                                 events=[],
                             )
                             govee.set_segment_colors(_cloud_palette_groups(rendered_frame))
@@ -570,10 +630,10 @@ def _loop(cfg: dict):
                     ), None)
                     if fresh_flicker is not None and not palette_update_due:
                         base_frame = effect_renderer.render(
-                            effect_time, **current_profile, events=[],
+                            effect_time, **render_profile, events=[],
                         )
                         flash_frame = effect_renderer.render(
-                            effect_time, **current_profile, events=[fresh_flicker],
+                            effect_time, **render_profile, events=[fresh_flicker],
                         )
                         changed_segments = [
                             index for index, (base, flash) in enumerate(zip(base_frame, flash_frame))
@@ -608,6 +668,10 @@ def _loop(cfg: dict):
         _stop_event.wait(sleep_for)
 
     status["running"] = False
+    try:
+        audio_listener.stop()
+    except Exception:
+        pass
     try:
         govee.close()
     except Exception:

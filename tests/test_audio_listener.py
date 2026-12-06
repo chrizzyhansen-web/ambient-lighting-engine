@@ -3,7 +3,7 @@ Measurements for audio_listener.py. Prints actual numbers and asserts on them.
 
 Everything is synthetic and deterministic, so a change to the analyser shows
 up as a changed number rather than as a feeling about how the strip looked.
-Run: python test_audio_listener.py
+Run: python -m tests.test_audio_listener (from the project folder)
 """
 import math
 import sys

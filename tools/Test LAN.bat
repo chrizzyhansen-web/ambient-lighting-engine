@@ -1,5 +1,6 @@
 @echo off
 title LAN control test
+cd /d "%~dp0.."
 echo Checking whether your strip can be reached over the local network.
 echo.
 echo This is the fast path. If it works, gradients are drawn per segment
@@ -9,6 +10,6 @@ echo.
 echo Nothing here changes your settings. It will briefly change the
 echo colour of your strip if it finds it.
 echo.
-py -3 test_lan.py
+py -3 -m tools.test_lan
 echo.
 pause

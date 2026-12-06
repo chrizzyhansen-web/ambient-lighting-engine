@@ -20,9 +20,14 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
-PLAN_CACHE_PATH = Path(__file__).with_name("song_lighting_cache.json.gz")
-RECOVERED_PLAN_CACHE_PATH = Path(__file__).with_name("track_plans.json.gz")
-UNCOMPRESSED_OLD_PLAN_CACHE_PATH = Path(__file__).with_name("track_plans.json")
+DATA_DIR = Path(os.environ.get(
+    "AMBIENT_LIGHTING_DATA_DIR",
+    Path(__file__).parent.parent / "data",
+))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+PLAN_CACHE_PATH = DATA_DIR / "song_lighting_cache.json.gz"
+RECOVERED_PLAN_CACHE_PATH = DATA_DIR / "track_plans.json.gz"
+UNCOMPRESSED_OLD_PLAN_CACHE_PATH = DATA_DIR / "track_plans.json"
 _PLAN_CACHE_LOCK = threading.RLock()
 _GROQ_REQUEST_LOCK = threading.RLock()
 _PLAN_CACHE: dict[str, dict] | None = None

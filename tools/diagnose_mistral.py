@@ -3,7 +3,7 @@ Standalone diagnostic for the Mistral 429 issue in the Ambient Lighting Engine.
 
 Run this DIRECTLY on the machine that runs webapp.py (not through the app):
 
-    python diagnose_mistral.py
+    python -m tools.diagnose_mistral
 
 It does NOT import engine.py or ai_lighting_engine.py, and does NOT touch
 your running app or its throttle state at all — it's a completely separate,
@@ -38,6 +38,9 @@ import subprocess
 import sys
 import time
 
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT_ROOT)
+
 try:
     import requests
 except ImportError:
@@ -45,7 +48,13 @@ except ImportError:
     subprocess.run([sys.executable, "-m", "pip", "install", "requests"], check=True)
     import requests
 
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+DATA_DIR = os.environ.get(
+    "AMBIENT_LIGHTING_DATA_DIR",
+    os.path.join(os.environ.get("LOCALAPPDATA", PROJECT_ROOT), "AmbientLightingEngine", "data"),
+)
+CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
+if not os.path.exists(CONFIG_PATH):
+    CONFIG_PATH = os.path.join(PROJECT_ROOT, "config.json")
 
 VISION_MODEL_CANDIDATES = [
     "ministral-3-3b-2512",

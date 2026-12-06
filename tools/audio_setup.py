@@ -1,5 +1,9 @@
 """
-Setup state and self-verification for the audio listener.
+Legacy setup state and self-verification for device-loopback audio.
+
+The active engine now captures Spotify's Windows process audio directly; it
+does not need a virtual cable. This module's cable checks remain only for
+older device-loopback diagnostics and are not part of engine startup.
 
 THE PROBLEM THIS SOLVES. Capturing the whole system mix and capturing only
 Spotify produce output that is indistinguishable from the inside: the same
@@ -8,10 +12,10 @@ audio frames says where they came from. So a setup that "looks fine" and a
 setup that is quietly feeding your Discord notifications to the light strip
 are, to every other part of this app, identical.
 
-That is what makes audio setup feel fragile, and it is not fixed by making
-the install easier. Windows 10 cannot do per-process audio capture at all
-(the Application Loopback API needs build 20348+; this machine is 19045), so
-Spotify-only means routing Spotify to a virtual cable and capturing that —
+That is what made the old device-loopback setup feel fragile, and it is not
+fixed by making the install easier. On supported Windows builds (20348+),
+process-specific audio can be captured directly. Older device-loopback setups
+could instead route Spotify to a virtual cable and capture that —
 a driver install, a UAC prompt, a reboot and a per-app routing setting. Each
 of those can be silently undone later. The per-app routing in particular is
 known to reset after reboots and app updates, and when it does, nothing

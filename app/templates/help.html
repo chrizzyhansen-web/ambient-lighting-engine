@@ -15,9 +15,10 @@
 
 <div class="panel">
 <p style="color: var(--text);">
-This app reads the current Spotify track and asks Groq to make one full-song
-lighting plan from its title, artist, and album art. The lights follow that
-palette with flowing color movement. It does not listen to the audio.
+This app asks Groq once for a full-song color plan from the Spotify track and
+its cover. A local audio listener then adjusts the plan's energy and movement
+as the song plays. It captures Spotify audio only; audio stays in memory on this
+computer and adds no Groq requests.
 </p>
 </div>
 
@@ -33,11 +34,11 @@ palette with flowing color movement. It does not listen to the audio.
 </div>
 <div class="step">
 <h4>3. A Groq API key</h4>
-<p>Get a key at <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a>. Groq sees track metadata and a small, compressed album image, not the song audio.</p>
+<p>Get a key at <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a>. Groq sees track metadata and a small, compressed album image, not the song audio. Local audio response uses the existing plan and makes no extra AI calls.</p>
 </div>
 <div class="step">
 <h4>4. A Govee API key and device details</h4>
-<p>The key is used for cloud backup and to read the device's capabilities. You also need the device ID and model/SKU from Govee Home. Turn on LAN Control in the light's settings for the smoothest animation.</p>
+<p>The key is used only for a read-only device capability lookup. Light control stays on LAN. You also need the device ID and model/SKU from Govee Home. Turn on LAN Control in the light's settings for the smoothest animation.</p>
 </div>
 </div>
 
@@ -179,7 +180,11 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 <h3>3. AI lighting with Groq</h3>
 <div class="step">
 <h4>Groq</h4>
-<p>Get an API key from console.groq.com/keys. For a new track, the app sends title, artist, and the cover resized to at most 128×128 pixels and recompressed as a quality-45 JPEG. The image is attached once on the first request; retries omit it. Groq returns the original full-song plan: six timed color keyframes plus palette anchors. Groq does not receive or hear the audio.</p>
+<p>Get an API key from console.groq.com/keys. For a new track, the app sends title, artist, and the cover resized to at most 128×128 pixels and recompressed as a quality-45 JPEG. The image is attached once on the first request; retries omit it. Groq returns one full-song plan: six timed color keyframes plus palette anchors. The audio listener runs locally and adds no Groq requests or tokens.</p>
+</div>
+<div class="step">
+<h4>Live song response</h4>
+<p>The local listener captures Spotify's app audio only, then measures sound energy and section rises. Quiet passages get a motion lift while very intense passages are capped and smoothed for gentler movement. Sudden brightness flickers are kept subtle. Strong rises can still sweep through the AI-selected cover palette. Audio stays in memory and is not saved or uploaded; it adds no Groq requests or tokens. Other computer sounds cannot affect the lights.</p>
 </div>
 <div class="step">
 <h4>Plan cache, archived references, and preloading</h4>
@@ -187,7 +192,7 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 </div>
 <div class="step">
 <h4>Paused playback and errors</h4>
-<p>Pause uses a low-energy blue palette with no transient effects, so neon flicker stays off. LAN control renders its water drift at up to 30 FPS; cloud fallback makes a gentle whole-light color change about every 2.5 seconds. Playback or AI errors still show steady amber. A Groq 401 indicates an invalid, expired, or revoked key.</p>
+<p>Pause uses a low-energy blue palette with no transient effects, so neon flicker stays off. LAN control renders its water drift at up to 30 FPS. If LAN is unavailable, control reports an error instead of switching to cloud. Playback or AI errors still show steady amber. A Groq 401 indicates an invalid, expired, or revoked key.</p>
 </div>
 <div class="step">
 <h4>Pausing playback during the first decision</h4>
@@ -198,20 +203,20 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 <div class="panel">
 <h3>4. Govee API setup</h3>
 <div class="step">
-<h4>Local control first, cloud backup</h4>
-<p>The app discovers your light on the local network and sends commands over UDP. Enable <strong>LAN Control</strong> in Govee Home and put the computer and light on the same network. If discovery fails or a LAN send raises an error, the app falls back to Govee Cloud API. UDP has no acknowledgement, so a command silently ignored by the device cannot trigger fallback.</p>
+<h4>LAN control only</h4>
+<p>The app discovers your light on the local network and sends commands over UDP. Enable <strong>LAN Control</strong> in Govee Home and put the computer and light on the same network. If discovery or a LAN send fails, it reports the error instead of sending a cloud control command. UDP has no acknowledgement, so a command silently ignored by the device cannot be detected.</p>
 </div>
 <div class="step">
-<h4>Keep a Govee API key for backup</h4>
+<h4>Govee API key</h4>
 <p>Govee Home app → Profile → Settings → Apply for API Key (usually near-instant via email).</p>
 </div>
 <div class="step">
 <h4>Find your device + SKU</h4>
-<p>The exact <code>device</code> (MAC-style ID) and <code>sku</code> (e.g. <code>H619B</code>) are needed for setup. At startup the app uses the API key for a read-only capability lookup; normal control commands go over LAN whenever discovery succeeds.</p>
+<p>The exact <code>device</code> (MAC-style ID) and <code>sku</code> (e.g. <code>H619B</code>) are needed for setup. At startup the app uses the API key for a read-only capability lookup; all light control commands go over LAN.</p>
 </div>
 <div class="step">
 <h4>Rate limits</h4>
-<p>Cloud API control is only the fallback and is throttled to a 0.5-second minimum between calls. Local Razer/DreamView frames are paced at up to 30 FPS using a reused UDP socket; this is local streaming, not a series of cloud calls.</p>
+<p>The read-only capability lookup occurs at startup. Local Razer/DreamView frames are paced at up to 30 FPS using a reused UDP socket; no cloud control requests are made.</p>
 </div>
 <div class="step">
 <h4>Segmented (RGBIC) control caveat</h4>

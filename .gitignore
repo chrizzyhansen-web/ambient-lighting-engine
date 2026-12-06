@@ -1,4 +1,5 @@
 # Local credentials and runtime state
+data/
 config.json
 groq_usage.json
 .env

@@ -2,7 +2,7 @@
 LAN control diagnostic. Run this to find out whether the fast path is
 available on this network:
 
-    python test_lan.py     (or double-click "Test LAN.bat")
+    python -m tools.test_lan (or double-click "tools/Test LAN.bat")
 
 Why it matters: Govee's cloud API is capped at 10 control calls per minute per
 device, and every distinct colour on the strip costs one call. That's enough
@@ -36,7 +36,9 @@ import socket
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(PROJECT_ROOT, "app"))
+sys.path.insert(1, PROJECT_ROOT)
 
 from govee_lan import (  # noqa: E402
     CONTROL_PORT,
@@ -61,7 +63,13 @@ def line(char="-", n=70):
 
 
 def load_expected_device():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    data_dir = os.environ.get(
+        "AMBIENT_LIGHTING_DATA_DIR",
+        os.path.join(os.environ.get("LOCALAPPDATA", PROJECT_ROOT), "AmbientLightingEngine", "data"),
+    )
+    path = os.path.join(data_dir, "config.json")
+    if not os.path.exists(path):
+        path = os.path.join(PROJECT_ROOT, "config.json")
     try:
         with open(path, "r", encoding="utf-8") as f:
             cfg = json.load(f)

@@ -36,7 +36,7 @@ You may use, copy, modify, and run this software on your own device for personal
 **Spicetify (default, recommended)** — a free extension that runs inside your
 existing Spotify desktop app and pushes now-playing data to this app locally.
 Works with a completely free Spotify account, no OAuth, no Premium. See the
-in-app Help page (or `spicetify-extension/ambientLightingBridge.js`) for the
+in-app Help page (or `app/spicetify-extension/ambientLightingBridge.js`) for the
 one-time install.
 
 **Spotify Web API** — the original approach, using OAuth and Spotify's cloud
@@ -46,13 +46,25 @@ you have Premium and prefer the cloud API over Spicetify.
 
 ## Install & Run (Windows, no command line)
 
-1. Make sure [Python](https://www.python.org/downloads/) is installed —
-   during setup, check **"Add python.exe to PATH"**.
-2. Double-click **`Setup (run once).bat`**. This installs everything the app
-   needs. You only do this once.
-3. Double-click **`Start App.bat`** any time you want to run it. It opens
-your browser to the app automatically — no typed commands, no address to
-remember.
+1. Install [Python 3](https://www.python.org/downloads/) once and select
+   **"Add python.exe to PATH"** during setup.
+2. Download the repository and double-click **`Ambient Lighting Engine.bat`**.
+   It downloads the latest GitHub version, updates the app files, installs or
+   updates the Python packages, and starts the app. Use the same file whenever
+   you want to launch it; it checks for updates each time.
+3. The app and its extension file live in
+   `%LOCALAPPDATA%\AmbientLightingEngine\program`. Settings and saved song plans
+   live separately in `%LOCALAPPDATA%\AmbientLightingEngine\data`, so updates
+   keep them. The first launch also brings over `config.json` and song plans
+   from the folder containing the launcher, if present.
+4. For Spicetify, install Spicetify once, then use **Install extension
+   automatically** in the setup page. You do not need to find or copy the
+   extension file yourself.
+
+The launcher compares `VERSION.txt` before replacing installed files. GitHub
+must contain a higher version for an update to apply; bump this version when
+publishing a new release. Older or unversioned GitHub contents are skipped so
+they cannot replace a newer local install.
 
 ### Want a real standalone `.exe` instead?
 
@@ -61,7 +73,7 @@ that runs without Python installed at all:
 
 ```
 py -3 -m pip install pyinstaller
-py -3 -m pyinstaller --onefile --add-data "templates;templates" --add-data "static;static" --add-data "templates;templates" --name "AmbientLightingEngine" webapp.py
+py -3 -m pyinstaller --onefile --add-data "app/templates;app/templates" --add-data "app/spicetify-extension;app/spicetify-extension" --name "AmbientLightingEngine" app/webapp.py
 ```
 
 This must be run once on a Windows machine (can't be cross-built from
@@ -73,7 +85,7 @@ Windows Defender/SmartScreen to confirm you trust it, since it's unsigned.
 
 ```bash
 pip install -r requirements.txt --break-system-packages
-python webapp.py
+python app/webapp.py
 ```
 
 Open **http://127.0.0.1:5000** — it'll route you to the setup wizard on first
@@ -89,18 +101,18 @@ run.
    it handles the OAuth login and stores your refresh token automatically.
 2. **Groq** — paste an API key from
    [console.groq.com/keys](https://console.groq.com/keys). Groq analyzes track
-   metadata and album art and returns a full-song keyframe plan. It does not receive or
-   listen to the song audio. Plans are saved in compressed `song_lighting_cache.json.gz` and
+   metadata and album art and returns a full-song keyframe plan. The song audio stays
+   local and never goes to Groq. Plans are saved in compressed `song_lighting_cache.json.gz` and
    reused when the same Spotify track plays again. Before its first AI request,
    the cover is reduced to at most 128×128 pixels and recompressed as a low-quality
    JPEG (quality 45) to preserve dominant colors with a much smaller upload.
-3. **Govee** — paste your API key (kept for cloud-control fallback), plus
+3. **Govee** — paste your API key (used only for a read-only capabilities lookup), plus
    your device's MAC-style ID and model/SKU (e.g. `H619B`). Enable **LAN
    Control** for the device in the Govee Home app and keep it on the same
    network as this computer.
 
-Everything is saved to `config.json` in the project folder (gitignored — never
-commit this file, it holds live credentials).
+Settings and cached song plans are saved under `data/` (gitignored — never
+commit these files, because settings contain live credentials).
 
 ## Dashboard
 
@@ -109,23 +121,26 @@ your lights are currently doing, the track playing, and Start/Stop controls.
 You can set:
 - **Maximum brightness** — a saved, adjustable device-brightness ceiling,
   defaulting to 5%.
-- **Neon segment flicker** — irregular bright/dim sputters on a small local
-  group of segments, becoming more frequent with song energy; bursts stay under
-  three seconds and can be disabled in the dashboard.
+- **Neon segment flicker** — subtle, brief variation on a small local group of
+  segments; bursts stay under two seconds and can be disabled in the dashboard.
 - **Saved song plans** — review cached plans and delete one to make Groq
   generate it again the next time that track plays.
 - **Poll interval** — how often the loop checks Spotify. This does not cause
   extra Groq calls; each track's keyframe plan is generated once and sampled locally.
+- **Live song response** — a local audio listener blends measured music energy
+  into that cached plan, lifting quiet passages and capping intense movement
+  for a gentler response. Strong section rises can sweep through its cover-art palette.
+  It captures Spotify's app audio only, keeps samples in memory, makes no extra
+  Groq requests, and sends no audio to Groq. Other desktop sounds cannot affect it.
 - **Sleep timer** — minutes until lights force ultra-low-intensity warm
   tones and eventually shut off entirely, overriding song energy.
 
 ## Govee connection behavior
 
 The app discovers the configured light on your local network and sends
-control commands directly over UDP when LAN Control is enabled. If discovery
-fails or a LAN send raises an error, control falls back to Govee's cloud API.
-The app also makes a startup cloud read to check device capabilities and learn
-the RGBIC segment count. Govee LAN packets do not receive acknowledgements,
+control commands directly over UDP when LAN Control is enabled. It never
+falls back to cloud control. A read-only startup request checks device
+capabilities and learns the RGBIC segment count. Govee LAN packets do not receive acknowledgements,
 so a light that silently ignores a packet cannot be detected automatically.
 
 When the device reports independently addressable zones and LAN control is
@@ -133,8 +148,9 @@ available, the engine renders a gentle water-like palette drift at up to 30 FPS 
 sweeps a white transition wave across the zones on song changes or large color
 shifts. Brief flicker bursts stay under three seconds. The app preloads the next
 queued track's plan while the current song plays when Spotify exposes that
-queue item. Other lights use whole-device color; cloud-only control stays
-event-driven and applies a grouped palette when independent zones are available.
+queue item. Other lights use whole-device color. The local audio listener can
+be unavailable if its audio packages/device are missing; in that case the
+cached song plan continues to drive the lights without extra AI usage.
 
 ## Credits and references
 
@@ -150,17 +166,23 @@ event-driven and applies a grouped palette when independent zones are available.
 ## Project structure
 
 ```
-webapp.py            Flask app: setup wizard, OAuth callback, dashboard, API
-engine.py             Background polling loop (start/stop/status)
-spotify_client.py     Spotify Web API wrapper
-ai_lighting_engine.py Builds the multimodal prompt, calls Groq, validates output
-effects.py            Procedural Oklab palette motion and transition renderer
-govee_client.py       LAN-first Govee control with cloud API fallback
-config_store.py       Reads/writes config.json
-templates/            Setup wizard + dashboard HTML
+Ambient Lighting Engine.bat  Downloads updates and launches the app
+app/                         Application code, templates, and Spotify extension
+data/                        Local settings and song-plan cache; never commit
+tools/                       Optional LAN, audio, and AI diagnostics
+tests/                       Audio and engine verification scripts
+requirements.txt             Python packages used by the app
+VERSION.txt                  Release version checked by the updater
 ```
 
-`audio_listener.py` and `audio_setup.py` are legacy audio-analysis modules and
-are not connected to the active playback/lighting loop. The current AI infers
-mood from Spotify's title, artist, and album art; it does not analyze the
-recording's sound, beat, or lyrics.
+The top level now has the launcher and project information. Runtime code is
+inside `app/`; optional diagnostics and verification scripts are grouped into
+`tools/` and `tests/`. Double-click `tools/Test LAN.bat` only when you need to
+diagnose local Govee connectivity.
+
+`app/audio_listener.py` captures Spotify's Windows app audio locally for the active
+playback/lighting loop. The AI plan still infers the palette and long-song arc
+from Spotify metadata and album art. The listener adjusts energy and motion
+locally as the song plays; audio stays in memory and is not saved, uploaded, or
+transcribed. If Spotify cannot be found, audio response reports an error and
+the cached song plan continues to drive the lights.

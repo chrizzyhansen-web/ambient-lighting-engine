@@ -2,7 +2,7 @@
 Local config storage. Replaces manual .env editing with a JSON file
 that the web setup wizard reads and writes.
 
-File lives at config.json in the project root and is gitignored —
+File lives in the app data folder and is gitignored —
 never commit it, since it holds your live API keys/tokens.
 """
 import json
@@ -10,7 +10,12 @@ import os
 import secrets
 import threading
 
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
+DATA_DIR = os.environ.get(
+    "AMBIENT_LIGHTING_DATA_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), "data"),
+)
+os.makedirs(DATA_DIR, exist_ok=True)
+CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 _lock = threading.Lock()
 
 DEFAULTS = {

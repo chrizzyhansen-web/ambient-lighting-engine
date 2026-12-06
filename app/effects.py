@@ -734,13 +734,13 @@ class EffectEngine:
                         # Each burst affects only a short, contiguous patch.
                         # Per-segment random holds create the uneven voltage
                         # stutter of a tired neon sign instead of a soft pulse.
-                        rate = 5.0 + 10.0 * _hash01(seed, i, 93)
+                        rate = 3.5 + 3.5 * _hash01(seed, i, 93)
                         slot = int(age * rate)
                         state = _hash01(seed, i, slot, 94)
                         if state < 0.40:
-                            target_scale = 0.68  # visible dip without approaching black
+                            target_scale = 0.88  # keep the drop subtle
                         elif state < 0.67:
-                            target_scale = 1.85  # uneven bright sputter
+                            target_scale = 1.22  # avoid near-white spikes
                         else:
                             target_scale = 1.0
                         envelope = math.sin(math.pi * age / max(duration, 0.01)) ** 0.7

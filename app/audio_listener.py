@@ -1,6 +1,6 @@
 """
-The ears. Turns whatever Windows is playing into three numbers the existing
-effect engine already knows how to use.
+The ears. Turns Spotify's app audio into three numbers the existing effect
+engine already knows how to use. Other desktop audio is outside this capture.
 
 WHY THIS EXISTS: until now nothing listened to the sound. The AI was asked,
 once per track, where it thought the song got intense — expressed as a
@@ -612,44 +612,12 @@ class AudioAnalyser:
 
 
 class LoopbackListener:
-    """WASAPI loopback capture on a background thread, feeding an
-    AudioAnalyser.
-
-    WHY THIS SHAPE: per-process capture — grabbing only Spotify's audio —
-    needs the Windows Application Loopback API, which is Windows 11 only.
-    This machine is Windows 10 22H2 (build 19045), so it is not an option.
-    Device loopback via PyAudioWPatch captures the whole output mix instead:
-    a Discord notification or a YouTube tab WILL reach the strip. That is a
-    real limitation and not a bug to be reported later.
-
-    Everything about the capture is best-effort. If PyAudioWPatch is not
-    installed, if there is no loopback device, or if the stream dies, the
-    listener reports not-live and the engine falls back to the AI's arc. It
-    never raises into the render loop.
-    """
+    """Capture only Spotify's process tree on a background thread."""
 
     def __init__(self, analyser_kwargs: dict | None = None,
-                 device_name_contains: str | None = None):
-        # WHICH DEVICE TO CAPTURE. Empty means the default output endpoint,
-        # which is the whole system mix — Spotify, Discord, a YouTube tab,
-        # Windows sounds, everything. Measured, a notification landing during
-        # a quiet passage fires a full sweep across the strip and lifts
-        # energy by 11 points; during a loud chorus it does neither. The
-        # contamination is worst exactly where it is most visible.
-        #
-        # Naming a device here is what makes SPOTIFY-ONLY possible on
-        # Windows 10. The route is: install VB-CABLE, set Spotify's output
-        # to it in Settings > System > Sound > App volume and device
-        # preferences, and put "CABLE" here. Nothing else in Windows is
-        # routed there, so nothing else can reach the strip.
-        #
-        # This is a substring match, case-insensitive, against the device
-        # names that `describe_devices()` prints — Windows device names are
-        # long and vary by machine, so matching a fragment is far more
-        # robust than storing an index (which changes when a device is
-        # plugged in) or a full name.
+                 app_name: str = "Spotify"):
         self._analyser_kwargs = dict(analyser_kwargs or {})
-        self.device_name_contains = (device_name_contains or "").strip() or None
+        self.app_name = (app_name or "Spotify").strip()
         self._analyser: AudioAnalyser | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -698,11 +666,12 @@ class LoopbackListener:
             self.error = "numpy is not installed (pip install numpy)"
             return False
         try:
-            import pyaudiowpatch  # noqa: F401
-        except Exception:
+            import capture_system_or_process_audio  # noqa: F401
+        except Exception as e:
             self.error = (
-                "pyaudiowpatch is not installed. Install it with: "
-                "pip install PyAudioWPatch"
+                "Spotify process capture is unavailable. Install it with: "
+                "pip install capture-system-or-process-audio. "
+                f"({type(e).__name__}: {e})"
             )
             return False
         self._stop.clear()
@@ -725,62 +694,54 @@ class LoopbackListener:
         self._thread = None
 
     def _run(self):
-        import pyaudiowpatch as pyaudio
-
-        pa = None
-        stream = None
+        import capture_system_or_process_audio as cspa
         try:
-            pa = pyaudio.PyAudio()
-            device = _pick_device(pa, self.device_name_contains)
-            self.device_name = device["name"]
-            rate = int(device["defaultSampleRate"])
-            channels = int(device["maxInputChannels"])
-
-            self._analyser = AudioAnalyser(samplerate=rate, **self._analyser_kwargs)
-
-            stream = pa.open(
-                format=pyaudio.paFloat32,
-                channels=channels,
-                rate=rate,
-                frames_per_buffer=HOP_SIZE,
-                input=True,
-                input_device_index=device["index"],
+            target = cspa.find_app(
+                self.app_name,
+                scope=cspa.ProcessScope.TREE,
+                wait_timeout_ms=5000,
             )
-            self.error = None
+            if target is None:
+                raise RuntimeError(
+                    f"{self.app_name} is not running. Open Spotify, then start the engine."
+                )
 
-            while not self._stop.is_set():
-                raw = stream.read(HOP_SIZE, exception_on_overflow=False)
-                block = _np.frombuffer(raw, dtype=_np.float32)
-                if channels > 1:
-                    # Downmix by averaging. Not a sum: a sum clips on
-                    # correlated material, and every commercial mix is
-                    # correlated between L and R.
-                    block = block.reshape(-1, channels).mean(axis=1)
-                states = self._analyser.feed(block)
-                if states:
-                    onsets = [s.onset for s in states if s.onset > 0.0]
-                    with self._lock:
-                        self._state = states[-1]
-                        if onsets:
-                            self._pending_onsets.extend(onsets)
-                            # Bound it. If the engine ever stops collecting,
-                            # this must not grow without limit.
-                            del self._pending_onsets[:-32]
-                        self._last_frame_at = time.time()
+            self.device_name = f"{self.app_name} (app audio only)"
+            self._analyser = AudioAnalyser(
+                samplerate=DEFAULT_SAMPLERATE, **self._analyser_kwargs
+            )
+            converter = cspa.OutputConverter(
+                rate=DEFAULT_SAMPLERATE,
+                channels=1,
+                sample_format=cspa.SampleType.F32,
+            )
+            with cspa.capture(
+                target,
+                output_converter=converter,
+                silence_on_idle=True,
+            ) as stream:
+                self.error = None
+                while not self._stop.is_set():
+                    outcome = stream.read(frames=HOP_SIZE, timeout_ms=250)
+                    if outcome.failure is not None:
+                        raise RuntimeError(str(outcome.failure))
+                    for audio_block in outcome.blocks:
+                        # The converter guarantees mono float32 at 48 kHz.
+                        # Samples stay in memory and are immediately reduced
+                        # to the analyser's small state values.
+                        block = _np.frombuffer(audio_block.to_bytes(), dtype=_np.float32)
+                        states = self._analyser.feed(block)
+                        if states:
+                            onsets = [s.onset for s in states if s.onset > 0.0]
+                            with self._lock:
+                                self._state = states[-1]
+                                if onsets:
+                                    self._pending_onsets.extend(onsets)
+                                    del self._pending_onsets[:-32]
+                                self._last_frame_at = time.time()
         except Exception as e:
             self.error = f"{type(e).__name__}: {e}"
         finally:
-            try:
-                if stream is not None:
-                    stream.stop_stream()
-                    stream.close()
-            except Exception:
-                pass
-            try:
-                if pa is not None:
-                    pa.terminate()
-            except Exception:
-                pass
             with self._lock:
                 self._state = SILENT_STATE
 
@@ -849,28 +810,16 @@ def describe_devices() -> str:
 
 
 if __name__ == "__main__":
-    # Live self-test. Run it with music playing:
+    # Live Spotify-only self-check. Run it with Spotify playing:
     #     python audio_listener.py
     import sys
 
-    print(describe_devices())
-    print()
-    wanted = sys.argv[1] if len(sys.argv) > 1 else None
-    listener = LoopbackListener(device_name_contains=wanted)
+    listener = LoopbackListener()
     if not listener.start():
         print(f"could not start: {listener.error}")
         sys.exit(1)
     print(f"capturing from: {listener.device_name}")
-    # Say plainly which of the two situations this is, because they produce
-    # identical-looking output and mean completely different things.
-    if wanted:
-        print(f"SCOPE: only what Windows routes to a device matching "
-              f"{wanted!r}. If that is a virtual cable with Spotify pointed "
-              f"at it, nothing else on this PC can reach the strip.")
-    else:
-        print("SCOPE: THE WHOLE SYSTEM MIX — Spotify plus Discord, browser "
-              "tabs, games and notification sounds. Pass a device name "
-              "fragment as an argument to capture only one device.")
+    print("SCOPE: Spotify app audio only. Samples stay in memory and are not saved.")
     print()
     print("Play something. dBFS should move; 'gated' means below the squelch.")
     print(f"{'time':>6}  {'dBFS':>7}  {'floor':>7}  {'ceil':>7}  "

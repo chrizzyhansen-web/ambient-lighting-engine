@@ -135,7 +135,21 @@
       lastPush = Date.now();
       push();
     });
-    Spicetify.Player.addEventListener("onplaypause", push);
+    Spicetify.Player.addEventListener("onplaypause", () => {
+      lastPush = Date.now();
+      push();
+    });
+
+    // Spotify may stop emitting onprogress while paused. Keep the bridge
+    // alive so the engine continues its paused lighting animation instead
+    // of treating the track as disconnected after STALE_AFTER_SECONDS.
+    setInterval(() => {
+      const now = Date.now();
+      if (now - lastPush >= PUSH_INTERVAL_MS) {
+        lastPush = now;
+        push();
+      }
+    }, PUSH_INTERVAL_MS);
 
     // Also push once right away so the dashboard shows "connected"
     // immediately after Spicetify (re)applies, even before a songchange fires.

@@ -8,7 +8,7 @@ Both are tested here against scripted timelines rather than asserted.
 """
 import sys
 
-from audio_setup import (
+from tools.audio_setup import (
     IsolationMonitor, PAUSE_GRACE_S, MIN_EVIDENCE_S, looks_like_cable,
     setup_steps,
 )
@@ -215,7 +215,7 @@ else:
 # ---- 9. a cable that is already installed ----------------------------------
 
 section("9. What if a virtual cable is ALREADY installed?")
-from audio_setup import (
+from tools.audio_setup import (
     DeviceObservation as DO, classify_device, choose_capture_device,
 )
 
