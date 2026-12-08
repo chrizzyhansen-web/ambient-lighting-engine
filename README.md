@@ -1,10 +1,12 @@
 # Ambient Lighting Engine
 
 > [!WARNING]
-> Epilepsy warning: This app drives real LED lights and may produce subtle flicker,
-> flashing, or brightness changes. The effects are intentionally gentle and the
-> neon flicker can be disabled in the dashboard, but people with photosensitive
-> epilepsy or sensitivity to flashing lights should avoid it or keep flicker off.
+> Epilepsy warning: This app controls animated LED lights with changing colors,
+> flicker, and brightness changes. These effects may affect people with
+> photosensitive epilepsy or light sensitivity. If so, do not use the lighting
+> effects. Disabling neon flicker does not stop all animation.
+> The app shows this warning when opened. You can choose **Never show this warning
+> again** to save that choice in your current browser.
 
 quick setup summary for non-nerds, all you really need to do is download spicetify,
 (https://spicetify.app/#install) get a groq api, (https://console.groq.com/keys) apply
@@ -122,17 +124,19 @@ You can set:
 - **Maximum brightness** — a saved, adjustable device-brightness ceiling,
   defaulting to 5%.
 - **Neon segment flicker** — subtle, brief variation on a small local group of
-  segments; bursts stay under two seconds and can be disabled in the dashboard.
+  segments; bursts stay under two seconds, happen about every 20–34 seconds,
+  and can be disabled in the dashboard.
 - **Saved song plans** — review cached plans and delete one to make Groq
   generate it again the next time that track plays.
 - **Poll interval** — how often the loop checks Spotify. This does not cause
   extra Groq calls; each track's keyframe plan is generated once and sampled locally.
 - **Live song response** — a local audio listener blends sustained energy and
-  fast intensity into that cached plan. Detected musical attacks add gentle,
-  traveling color accents; calm passages keep a visible motion floor and intense
-  movement stays capped. Strong section rises can sweep through the cover palette.
-  It captures Spotify's app audio only, keeps samples in memory, makes no extra
-  Groq requests, and sends no audio to Groq. Other desktop sounds cannot affect it.
+  fast intensity into that cached plan. Beat responses are slow color swells,
+  and track color changes get a white sweep. Calm passages keep a visible motion
+  floor and intense movement stays capped. Strong section rises can sweep through
+  the cover palette. It captures Spotify's app audio only, keeps samples in
+  memory, makes no extra Groq requests, and sends no audio to Groq. Other desktop
+  sounds cannot affect it.
 - **Sleep timer** — minutes until lights force ultra-low-intensity warm
   tones and eventually shut off entirely, overriding song energy.
 
@@ -147,7 +151,9 @@ so a light that silently ignores a packet cannot be detected automatically.
 When the device reports independently addressable zones and LAN control is
 available, the engine renders a gentle water-like palette drift at up to 30 FPS and
 sweeps a white transition wave across the zones on song changes or large color
-shifts. Brief flicker bursts stay under three seconds. The app preloads the next
+shifts. Brief flicker bursts stay under two seconds and happen about every 20–34
+seconds. Rare shadow waves can dim some segments without lighting the entire strip.
+The app preloads the next
 queued track's plan while the current song plays when Spotify exposes that
 queue item. Other lights use whole-device color. The local audio listener can
 be unavailable if its audio packages/device are missing; in that case the

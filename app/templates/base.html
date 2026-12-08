@@ -178,6 +178,27 @@
     padding: 1px 6px;
     font-size: 0.92em;
   }
+  .warning-dialog {
+    width: min(560px, calc(100% - 32px));
+    padding: 0;
+    border: 1px solid var(--panel-line);
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+  }
+  .warning-dialog::backdrop { background: rgba(0, 0, 0, 0.82); }
+  .warning-content { padding: 28px; }
+  .warning-content h2 { margin-bottom: 12px; }
+  .warning-content p { color: var(--text-muted); font-size: 13.5px; }
+  .warning-choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 20px 0;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .warning-choice input { accent-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -190,5 +211,56 @@
   </nav>
   {% block content %}{% endblock %}
 </div>
+<dialog class="warning-dialog" id="photosensitivity-warning"
+        aria-labelledby="photosensitivity-warning-title"
+        aria-describedby="photosensitivity-warning-copy">
+  <div class="warning-content">
+    <div class="eyebrow">Before you start</div>
+    <h2 id="photosensitivity-warning-title">Epilepsy and photosensitivity warning</h2>
+    <p id="photosensitivity-warning-copy">
+      This app controls animated LED lights. Effects include color changes,
+      subtle flicker, and brightness changes that may affect people with
+      photosensitive epilepsy or light sensitivity. If these effects may affect
+      you, do not use the lighting effects. Turning off neon flicker does not
+      turn off all animation.
+    </p>
+    <label class="warning-choice">
+      <input type="checkbox" id="never-show-photosensitivity-warning">
+      <span>Never show this warning again on this browser</span>
+    </label>
+    <button type="button" id="continue-after-warning" autofocus>I understand — continue</button>
+  </div>
+</dialog>
+<script>
+(() => {
+  const dialog = document.getElementById("photosensitivity-warning");
+  const neverKey = "ambientLightingEngine.neverShowPhotosensitivityWarning";
+  const sessionKey = "ambientLightingEngine.warningAppInstance";
+  const appInstanceId = {{ app_instance_id|tojson }};
+  const checkbox = document.getElementById("never-show-photosensitivity-warning");
+  const continueButton = document.getElementById("continue-after-warning");
+
+  try {
+    if (localStorage.getItem(neverKey) === "true"
+        || sessionStorage.getItem(sessionKey) === appInstanceId) return;
+  } catch (_) {
+    // If browser storage is unavailable, show the warning for this page.
+  }
+
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+  dialog.addEventListener("cancel", event => event.preventDefault());
+  continueButton.addEventListener("click", () => {
+    try {
+      sessionStorage.setItem(sessionKey, appInstanceId);
+      if (checkbox.checked) localStorage.setItem(neverKey, "true");
+    } catch (_) {
+      // The warning can still be dismissed for this page if storage is blocked.
+    }
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  });
+})();
+</script>
 </body>
 </html>

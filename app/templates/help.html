@@ -231,12 +231,16 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 <div class="panel">
 <h3>5. Animation, flicker, and color safety</h3>
 <div class="step">
+<h4>Opening warning</h4>
+<p>The app shows an epilepsy and photosensitivity warning when opened. Choose <strong>Never show this warning again</strong> to remember that choice in this browser.</p>
+</div>
+<div class="step">
 <h4>Water-like motion</h4>
 <p><code>effects.py</code> renders the palette locally with layered, non-synchronized waves and Oklab color math. Track energy changes the wave speed and spread. LAN can stream up to 30 frames per second; the cloud API cannot stream fluid animation.</p>
 </div>
 <div class="step">
 <h4>Neon flicker</h4>
-<p>The optional effect chooses a short contiguous group of one to three segments, then gives each a deterministic but irregular sequence of bright and dim holds. Bursts are 0.8–2.4 seconds, capped below three seconds, and recur sooner at higher energy. Pause sends no flicker events.</p>
+<p>The optional effect chooses a short contiguous group of one to three segments, then gives each a deterministic but irregular sequence of bright and dim holds. Bursts are under two seconds and happen about every 20–34 seconds, with slightly shorter gaps for energetic music. Pause sends no flicker events.</p>
 </div>
 <div class="step">
 <h4>Brightness and near-black protection</h4>

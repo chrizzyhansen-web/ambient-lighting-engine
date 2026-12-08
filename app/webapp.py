@@ -10,6 +10,7 @@ No .env editing required — paste your keys into the Setup page and click
 """
 import base64
 import os
+import secrets
 import subprocess
 import threading
 import time
@@ -26,6 +27,12 @@ import ai_lighting_engine
 
 app = Flask(__name__)
 app.secret_key = "dev-only-local-secret"  # fine for a localhost-only tool
+app.config["INSTANCE_ID"] = secrets.token_hex(16)
+
+
+@app.context_processor
+def inject_app_instance_id():
+    return {"app_instance_id": app.config["INSTANCE_ID"]}
 
 SPOTIFY_REDIRECT_URI = "http://127.0.0.1:5000/spotify/callback"
 SPOTIFY_SCOPES = "user-read-currently-playing user-read-playback-state"
