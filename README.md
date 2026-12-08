@@ -108,10 +108,10 @@ run.
    reused when the same Spotify track plays again. Cover art is analyzed locally
    into four dominant colors; Groq receives those color codes and song metadata,
    never the image or audio.
-3. **Govee** — paste your API key (used only for a read-only capabilities lookup), plus
-   your device's MAC-style ID and model/SKU (e.g. `H619B`). Enable **LAN
-   Control** for the device in the Govee Home app and keep it on the same
-   network as this computer.
+3. **Govee** — paste your API key (used only for a read-only capabilities
+   lookup) and enter the device model/SKU (e.g. `H619B`). Click **Detect Device**
+   to search your local network and fill in the MAC-style Device ID. Enable
+   **LAN Control** in Govee Home and keep the light and computer on the same network.
 
 Settings and cached song plans are saved under `data/` (gitignored — never
 commit these files, because settings contain live credentials).

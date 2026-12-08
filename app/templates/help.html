@@ -38,7 +38,7 @@ computer and adds no Groq requests.
 </div>
 <div class="step">
 <h4>4. A Govee API key and device details</h4>
-<p>The key is used only for a read-only device capability lookup. Light control stays on LAN. You also need the device ID and model/SKU from Govee Home. Turn on LAN Control in the light's settings for the smoothest animation.</p>
+<p>The key is used only for a read-only device capability lookup. Enter the model/SKU and choose <strong>Detect Device</strong> to search your local network and fill in the Device ID (MAC address). Turn on LAN Control in Govee Home and keep the computer and light on the same network.</p>
 </div>
 </div>
 
@@ -54,7 +54,7 @@ computer and adds no Groq requests.
 </div>
 <div class="step">
 <h4>Step 3 — Add your Groq and Govee details</h4>
-<p>Paste the Groq API key, Govee API key, device ID, and model/SKU into Setup, then save. Find the Govee key in Govee Home under Profile → Settings → Apply for API Key; the device ID and SKU are in the device details. Keep LAN Control enabled for local streaming. If you chose Spotify Web API instead of Spicetify, connect your developer app from the Spotify section.</p>
+<p>Paste the Groq API key and Govee API key into Setup, then enter the device model/SKU and choose <strong>Detect Device</strong> to find its MAC-style Device ID on your local network. Find the Govee key in Govee Home under Profile → Settings → Apply for API Key. Keep LAN Control enabled and the computer and light on the same network. If you chose Spotify Web API instead of Spicetify, connect your developer app from the Spotify section.</p>
 </div>
 <div class="step">
 <h4>Step 4 — Install the bridge extension</h4>
@@ -216,7 +216,7 @@ as a Redirect URI — must match exactly, including the port. Copy the Client ID
 </div>
 <div class="step">
 <h4>Find your device + SKU</h4>
-<p>The exact <code>device</code> (MAC-style ID) and <code>sku</code> (e.g. <code>H619B</code>) are needed for setup. At startup the app uses the API key for a read-only capability lookup; all light control commands go over LAN.</p>
+<p>Enter the exact model/SKU (e.g. <code>H619B</code>) and choose <strong>Detect Device</strong>. The app scans the local network and fills in the matching <code>device</code> (MAC-style ID). This needs LAN Control enabled and does not use the cloud API; the key is used only for a read-only capability lookup.</p>
 </div>
 <div class="step">
 <h4>Rate limits</h4>
