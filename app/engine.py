@@ -262,7 +262,7 @@ def _loop(cfg: dict):
     cloud_flicker_segment: int | None = None
     cloud_flicker_restore_rgb: int | None = None
     flicker_events: list[tuple[str, float, float]] = []
-    next_flicker_at = random.uniform(3.0, 7.0)
+    next_flicker_at = random.uniform(15.0, 25.0)
     next_lan_frame_at = animation_started_at
     last_audio_sweep_at = -999.0
     last_audio_beat_at = -999.0
@@ -670,14 +670,14 @@ def _loop(cfg: dict):
                 flicker_enabled = _get_runtime_settings()["flicker_enabled"]
                 if flicker_enabled and effect_time >= next_flicker_at:
                     flicker_events.append(("flicker", effect_time, random.uniform(0.8, 1.6)))
-                    # Shorter gaps as the music gets more energetic, while
-                    # keeping the little neon failures occasional at rest.
-                    interval_low = max(4.0, 8.0 - 4.0 * energy)
-                    interval_high = max(interval_low + 1.5, 14.0 - 7.0 * energy)
+                    # Keep the neon detail occasional; energy only shortens
+                    # the gap slightly, rather than making it chatter.
+                    interval_low = max(18.0, 24.0 - 4.0 * energy)
+                    interval_high = max(interval_low + 4.0, 34.0 - 8.0 * energy)
                     next_flicker_at = effect_time + random.uniform(interval_low, interval_high)
                 elif not flicker_enabled:
                     flicker_events.clear()
-                    next_flicker_at = effect_time + random.uniform(8.0, 14.0)
+                    next_flicker_at = effect_time + random.uniform(18.0, 28.0)
                 effect_events.extend(flicker_events)
                 flicker_events = [event for event in flicker_events if effect_time - event[1] <= event[2]]
                 # A rare dark wave lets individual segments breathe. Keep it
