@@ -195,13 +195,17 @@ ACCENT_HUE_SHIFT = 125.0   # contrasting, but blended into the song palette
 ACCENT_LIFT = 0.30         # how much lightness it adds, vs 1.0 for a sweep
 SUBTLE_CHANGE_DEG = 25.0
 
-# Beat hits use a separate, faster crest. The older song-change accent lasts
-# long enough to blur successive beats together; this one crosses the strip
-# in about half a second and only shifts color locally.
-BEAT_DURATION = 0.55
-BEAT_WIDTH = 0.18
-BEAT_HUE_SHIFT = 68.0
-BEAT_LIFT = 0.18
+# Beat hits use a broad, slow color swell so overlapping hits flow together
+# instead of looking like a quick flash passing down the strip.
+BEAT_DURATION = 1.65
+BEAT_WIDTH = 0.28
+BEAT_HUE_SHIFT = 30.0
+BEAT_LIFT = 0.035
+
+# Occasional moving shadow leaves a few segments nearly dark, giving the
+# palette room to breathe without adding another flicker or bright flash.
+SHADOW_DURATION = 2.8
+SHADOW_WIDTH = 0.17
 
 
 # ---- Glitch --------------------------------------------------------------
@@ -344,7 +348,7 @@ def _accent_contribution(age: float, position: float, strength: float,
 
 def _beat_contribution(age: float, position: float, strength: float,
                        flow: float = 0.0) -> float:
-    """A quick color crest that travels from one end of the strip to the other."""
+    """A soft, broad color swell that travels along the strip."""
     if age < 0.0 or age > BEAT_DURATION:
         return 0.0
     progress = age / BEAT_DURATION
@@ -354,6 +358,17 @@ def _beat_contribution(age: float, position: float, strength: float,
     # Keep the far end nearly as visible as the first; the color pulse should
     # travel along the strip rather than fade out halfway through.
     return strength * crest * (1.0 - 0.25 * progress)
+
+
+def _shadow_contribution(age: float, position: float, strength: float,
+                         flow: float = 0.0) -> float:
+    """A narrow, smoothly moving dark patch; its center can reach black."""
+    if age < 0.0 or age > SHADOW_DURATION:
+        return 0.0
+    progress = age / SHADOW_DURATION
+    centre = -SHADOW_WIDTH + progress * (1.0 + 2.0 * SHADOW_WIDTH)
+    offset = (position + _EVENT_FLOW * flow - centre) / SHADOW_WIDTH
+    return strength * math.exp(-4.0 * offset * offset)
 
 
 def palette_difference(
@@ -629,7 +644,15 @@ def smooth_towards(previous: list[int] | None, target: list[int], alpha: float =
             n = _srgb_to_linear(((new >> shift) & 0xFF) / 255.0)
             blended = o + (n - o) * alpha
             channels.append(round(_linear_to_srgb(blended) * 255))
-        out.append(_keep_visible((channels[0] << 16) | (channels[1] << 8) | channels[2]))
+        blended_rgb = (channels[0] << 16) | (channels[1] << 8) | channels[2]
+        old_max = max((old >> 16) & 0xFF, (old >> 8) & 0xFF, old & 0xFF)
+        new_max = max((new >> 16) & 0xFF, (new >> 8) & 0xFF, new & 0xFF)
+        blended_max = max(channels)
+        intentional_dark = (
+            new_max < _MIN_VISIBLE_RGB_CHANNEL
+            or (old_max < _MIN_VISIBLE_RGB_CHANNEL and blended_max < _MIN_VISIBLE_RGB_CHANNEL)
+        )
+        out.append(blended_rgb if intentional_dark else _keep_visible(blended_rgb))
     return out
 
 
@@ -770,6 +793,7 @@ class EffectEngine:
             glitch = 0.0
             accent = 0.0
             beat = 0.0
+            shadow = 0.0
             white_mix = 0.0
             flicker_scale = 1.0
             for kind, started_at, strength in (events or []):
@@ -786,6 +810,9 @@ class EffectEngine:
                 elif kind == "beat":
                     beat = max(beat,
                                _beat_contribution(t - started_at, position, strength, field))
+                elif kind == "shadow":
+                    shadow = max(shadow,
+                                 _shadow_contribution(t - started_at, position, strength, field))
                 elif kind == "glitch":
                     glitch = max(
                         glitch,
@@ -829,7 +856,7 @@ class EffectEngine:
             if beat > 0.0:
                 # A short, local hue and lightness change makes each detected
                 # hit travel visibly without flashing the whole strip white.
-                mix = min(0.82, beat * 1.4)
+                mix = min(0.55, beat * 0.9)
                 angle = _hue_lerp(angle, (angle + BEAT_HUE_SHIFT) % 360.0, mix)
                 L += (_SWEEP_PEAK_L - L) * (BEAT_LIFT * mix)
 
@@ -875,5 +902,9 @@ class EffectEngine:
             else:
                 rgb = _avoid_white(rgb)
             rgb = _keep_visible(rgb)
+            if shadow > 0.0:
+                dim = max(0.0, 1.0 - shadow)
+                channels = [round(((rgb >> shift) & 0xFF) * dim) for shift in (16, 8, 0)]
+                rgb = channels[0] << 16 | channels[1] << 8 | channels[2]
             out.append(rgb)
         return out

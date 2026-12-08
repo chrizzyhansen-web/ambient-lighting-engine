@@ -86,7 +86,7 @@ def _make_lighting_engine(cfg: dict, segment_count: int):
 
 
 def _needs_palette_transition(previous: tuple | None, current: tuple) -> bool:
-    """Detect song changes and large RGB jumps that deserve a white handoff."""
+    """Detect song changes and large RGB jumps that deserve a palette handoff."""
     if previous is None or previous[0] != current[0]:
         return True
     old_colors = [previous[1], *previous[2]]
@@ -247,6 +247,7 @@ def _loop(cfg: dict):
     current_track_id = None
     current_plan = None
     current_decision = None
+    current_decision_track_id = None
     current_frame = None
     pending_future: concurrent.futures.Future | None = None
     pending_future_track_id: str | None = None
@@ -265,6 +266,7 @@ def _loop(cfg: dict):
     next_lan_frame_at = animation_started_at
     last_audio_sweep_at = -999.0
     last_audio_beat_at = -999.0
+    next_shadow_at = random.uniform(14.0, 22.0)
     pause_water_active = False
     pause_water_started_at = 0.0
     next_pause_cloud_update_at = 0.0
@@ -434,7 +436,13 @@ def _loop(cfg: dict):
                     retry_track_id = None
                     retry_after_at = 0.0
                 current_plan = None
-                current_decision = None  # hold the existing lights while the first plan resolves
+                if current_decision is None:
+                    # The first AI plan can take several seconds. Start a
+                    # restrained fallback animation immediately instead of
+                    # leaving the strip frozen while it loads.
+                    current_decision = _fallback_decision(remaining_min)
+                    current_decision_track_id = track["track_id"]
+                    current_frame = None
                 status["loading_track_id"] = track["track_id"]
                 # Pause playback while we figure out the first decision, so
                 # the song doesn't run ahead of the lights during the wait —
@@ -482,6 +490,7 @@ def _loop(cfg: dict):
             if current_plan is not None:
                 current_frame = lighting.sample_keyframe(current_plan, track["progress_pct"])
                 current_decision = lighting.decision_at(current_plan, track["progress_pct"], remaining_min)
+                current_decision_track_id = track["track_id"]
                 status["last_decision"] = current_decision.model_dump()
                 status["last_decision"]["brightness_pct"] = govee.max_brightness_pct
 
@@ -497,6 +506,7 @@ def _loop(cfg: dict):
                         current_plan = new_plan
                         current_frame = lighting.sample_keyframe(new_plan, track["progress_pct"])
                         current_decision = lighting.decision_at(new_plan, track["progress_pct"], remaining_min)
+                        current_decision_track_id = track["track_id"]
                         status["last_decision"] = current_decision.model_dump()
                         status["last_decision"]["brightness_pct"] = govee.max_brightness_pct
                         status["last_error"] = None
@@ -512,8 +522,9 @@ def _loop(cfg: dict):
                         else:
                             retry_track_id = None
                             retry_after_at = 0.0
-                        if current_decision is None:
+                        if current_decision_track_id != track["track_id"]:
                             current_decision = _fallback_decision(remaining_min)
+                            current_decision_track_id = track["track_id"]
                             current_frame = None
                             status["last_decision"] = current_decision.model_dump()
                             status["last_decision"]["brightness_pct"] = govee.max_brightness_pct
@@ -535,6 +546,7 @@ def _loop(cfg: dict):
                 # Give up waiting after the AI call's time budget plus slack.
                 if time.time() - pending_started_at > 35:
                     current_decision = _fallback_decision(remaining_min)
+                    current_decision_track_id = track["track_id"]
                     current_frame = None
                     status["last_decision"] = current_decision.model_dump()
                     status["last_decision"]["brightness_pct"] = govee.max_brightness_pct
@@ -551,19 +563,47 @@ def _loop(cfg: dict):
                     status["loading_track_id"] = None
                 continue
             else:
-                status["loading"] = False
-                status["loading_track_id"] = None
+                plan_loading = (
+                    pending_future is not None
+                    and pending_future_track_id == track["track_id"]
+                    and not pending_future.done()
+                )
+                status["loading"] = plan_loading
+                status["loading_track_id"] = track["track_id"] if plan_loading else None
+                # Do not let a slow provider request freeze the strip. Keep
+                # the previous palette or the first-song fallback animated
+                # while the plan runs in the worker thread.
+                if plan_loading and time.time() - pending_started_at > 35:
+                    if current_decision_track_id != track["track_id"]:
+                        current_decision = _fallback_decision(remaining_min)
+                        current_decision_track_id = track["track_id"]
+                        current_frame = None
+                        status["last_decision"] = current_decision.model_dump()
+                        status["last_decision"]["brightness_pct"] = govee.max_brightness_pct
+                    status["last_error"] = (
+                        "Lighting plan is taking longer than expected; "
+                        "the animation will keep moving while it finishes."
+                    )
+                    if is_our_paused_track:
+                        spicetify_bridge.set_pending_command("resume")
+                        we_paused_track_id = None
                 if is_spicetify and not is_our_paused_track:
                     spicetify_bridge.set_pending_command(None)
                 target_signature = (
-                    track["track_id"], current_decision.rgb,
+                    current_decision_track_id or track["track_id"], current_decision.rgb,
                     tuple(segment.rgb for segment in current_decision.segments),
                     current_decision.brightness_pct,
                     current_frame.hue_spread_deg if current_frame else 52.0,
                     current_frame.saturation_pct if current_frame else 80,
+                    tuple(current_plan.anchor_hues if current_plan else ()),
                 )
                 palette_transition_requested = False
-                if target_signature != last_target_signature:
+                # When the track changes, keep rendering the last song's
+                # profile until this track's plan (or fallback) is ready.
+                # This also avoids briefly rebuilding its palette without the
+                # old plan's anchor hues.
+                if (current_decision_track_id == track["track_id"]
+                        and target_signature != last_target_signature):
                     palette_transition_requested = _needs_palette_transition(
                         last_target_signature, target_signature
                     )
@@ -572,10 +612,9 @@ def _loop(cfg: dict):
                         current_plan.anchor_hues if current_plan else None,
                         current_frame.hue_spread_deg if current_frame else 52.0,
                     )
-                    if palette_transition_requested:
+                    if palette_transition_requested and current_profile is not None:
                         previous_profile = current_profile
                         shift_started_at = time.monotonic() - animation_started_at
-                        effect_events.append(("white_sweep", shift_started_at, 1.0))
                     current_profile = next_profile
                     last_target_signature = target_signature
 
@@ -586,16 +625,17 @@ def _loop(cfg: dict):
                     and effect_time - event[1] <= (
                         effects.BEAT_DURATION if event[0] == "beat"
                         else effects.ACCENT_DURATION if event[0] == "accent"
+                        else effects.SHADOW_DURATION if event[0] == "shadow"
                         else effects.SWEEP_DURATION
                     )
                 ]
                 if audio_live:
                     for onset_strength in audio_onsets:
-                        if (onset_strength >= 0.12
-                                and effect_time - last_audio_beat_at >= 0.24):
-                            # A short moving color pulse makes each beat land
-                            # clearly while staying inside the song palette.
-                            strength = 0.45 + 0.40 * min(1.0, onset_strength)
+                        if (onset_strength >= 0.18
+                                and effect_time - last_audio_beat_at >= 0.48):
+                            # Slow, restrained color swells follow the beat
+                            # without making a fast bright streak.
+                            strength = 0.20 + 0.20 * min(1.0, onset_strength)
                             effect_events.append(("beat", effect_time, strength))
                             last_audio_beat_at = effect_time
                 render_profile = dict(current_profile)
@@ -640,6 +680,12 @@ def _loop(cfg: dict):
                     next_flicker_at = effect_time + random.uniform(8.0, 14.0)
                 effect_events.extend(flicker_events)
                 flicker_events = [event for event in flicker_events if effect_time - event[1] <= event[2]]
+                # A rare dark wave lets individual segments breathe. Keep it
+                # local: on a one-zone/cloud light it would dim the whole lamp.
+                if (govee.lan_available and govee.supports_independent_control
+                        and effect_time >= next_shadow_at):
+                    effect_events.append(("shadow", effect_time, random.uniform(0.86, 1.0)))
+                    next_shadow_at = effect_time + random.uniform(18.0, 28.0)
                 if govee.lan_available:
                     rendered_frame = effect_renderer.render(
                         effect_time,
