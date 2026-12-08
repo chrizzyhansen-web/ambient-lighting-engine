@@ -86,7 +86,7 @@ def _make_lighting_engine(cfg: dict, segment_count: int):
 
 
 def _needs_palette_transition(previous: tuple | None, current: tuple) -> bool:
-    """Detect song changes and large RGB jumps that deserve a palette handoff."""
+    """Detect song changes and large RGB jumps that deserve a white handoff."""
     if previous is None or previous[0] != current[0]:
         return True
     old_colors = [previous[1], *previous[2]]
@@ -615,6 +615,7 @@ def _loop(cfg: dict):
                     if palette_transition_requested and current_profile is not None:
                         previous_profile = current_profile
                         shift_started_at = time.monotonic() - animation_started_at
+                        effect_events.append(("white_sweep", shift_started_at, 1.0))
                     current_profile = next_profile
                     last_target_signature = target_signature
 
