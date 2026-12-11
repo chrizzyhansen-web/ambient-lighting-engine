@@ -12,6 +12,7 @@ import concurrent.futures
 import colorsys
 import math
 import random
+import statistics
 import threading
 import time
 import traceback
@@ -40,23 +41,35 @@ status = {
     "audio_live": False,
     "audio_energy": 0.0,
     "audio_intensity": 0.0,
+    "audio_bpm": None,
+    "audio_response_mode": "bpm",
     "audio_device": None,
     "audio_error": None,
 }
 
 _runtime_settings_lock = threading.RLock()
-_runtime_settings = {"max_brightness_pct": MAX_BRIGHTNESS_PCT, "flicker_enabled": True}
+_runtime_settings = {
+    "max_brightness_pct": MAX_BRIGHTNESS_PCT,
+    "flicker_enabled": True,
+    "audio_response_mode": "bpm",
+}
 _active_govee_client = None
 
 
-def update_runtime_settings(max_brightness_pct: int, flicker_enabled: bool):
-    """Apply the dashboard's brightness and flicker preferences immediately."""
+def update_runtime_settings(max_brightness_pct: int, flicker_enabled: bool,
+                            audio_response_mode: str = "bpm"):
+    """Apply the dashboard's lighting preferences immediately."""
     global _active_govee_client
     brightness = max(1, min(100, int(max_brightness_pct)))
+    mode = str(audio_response_mode)
+    if mode not in {"bpm", "smooth"}:
+        mode = "bpm"
     with _runtime_settings_lock:
         _runtime_settings["max_brightness_pct"] = brightness
         _runtime_settings["flicker_enabled"] = bool(flicker_enabled)
+        _runtime_settings["audio_response_mode"] = mode
         active = _active_govee_client
+    status["audio_response_mode"] = mode
     if active is not None:
         active.set_max_brightness_pct(brightness)
 
@@ -141,6 +154,34 @@ def _audio_motion_energy(energy_pct: float) -> float:
     return 30.0 + 50.0 * (normalized ** 0.5)
 
 
+def _estimate_audio_bpm(onset_times: list[float]) -> int | None:
+    """Estimate tempo from recent onset gaps, folding subdivisions and gaps."""
+    intervals = [
+        later - earlier
+        for earlier, later in zip(onset_times, onset_times[1:])
+        if 0.16 <= later - earlier <= 2.2
+    ]
+    if len(intervals) < 4:
+        return None
+
+    min_period = 60.0 / 180.0
+    max_period = 60.0 / 55.0
+    periods = []
+    for interval in intervals:
+        period = interval
+        while period < min_period:
+            period *= 2.0
+        while period > max_period:
+            period *= 0.5
+        periods.append(period)
+
+    beat_period = statistics.median(periods)
+    median_deviation = statistics.median(abs(period - beat_period) for period in periods)
+    if median_deviation > beat_period * 0.35:
+        return None
+    return round(60.0 / beat_period)
+
+
 def _cloud_palette_groups(frame: list[int], max_groups: int = 3) -> list[dict]:
     """Compress a rendered frame into a few contiguous cloud API updates."""
     if not frame:
@@ -172,11 +213,16 @@ def _loop(cfg: dict):
         )
     initial_brightness = max(1, min(100, int(cfg.get("max_brightness_pct", MAX_BRIGHTNESS_PCT))))
     flicker_default = bool(cfg.get("flicker_enabled", True))
+    audio_response_mode = cfg.get("audio_response_mode", "bpm")
+    if audio_response_mode not in ("bpm", "smooth"):
+        audio_response_mode = "bpm"
     with _runtime_settings_lock:
         _runtime_settings.update({
             "max_brightness_pct": initial_brightness,
             "flicker_enabled": flicker_default,
+            "audio_response_mode": audio_response_mode,
         })
+    status["audio_response_mode"] = audio_response_mode
     govee = GoveeClient(
         cfg["govee_api_key"], cfg["govee_device_id"], cfg["govee_device_model"],
         max_brightness_pct=initial_brightness,
@@ -186,6 +232,7 @@ def _loop(cfg: dict):
     lighting = _make_lighting_engine(cfg, govee.segment_count)
     audio_listener = LoopbackListener(app_name="Spotify")
     audio_listener.start()  # Spotify-only; failure leaves the AI song plan in control.
+    status["audio_bpm"] = None
 
     def _sync_govee_status():
         status["govee_transport"] = govee.transport
@@ -242,7 +289,7 @@ def _loop(cfg: dict):
     current_profile = None
     previous_profile = None
     shift_started_at = None
-    effect_events: list[tuple[str, float, float]] = []
+    effect_events: list[tuple] = []
     smoothed_frame = None
 
     current_track_id = None
@@ -267,6 +314,7 @@ def _loop(cfg: dict):
     next_lan_frame_at = animation_started_at
     last_audio_sweep_at = -999.0
     last_audio_beat_at = -999.0
+    audio_onset_times: list[float] = []
     audio_motion_envelope = None
     audio_motion_updated_at = None
     next_shadow_at = random.uniform(14.0, 22.0)
@@ -306,7 +354,13 @@ def _loop(cfg: dict):
             audio_state, audio_live = _sync_audio_status()
             # Keep the analyser's fast transient queue drained at render rate;
             # unlike the slow energy value, these are the beat-level events.
-            audio_onsets = audio_listener.pop_onsets()
+            if hasattr(audio_listener, "pop_timed_onsets"):
+                audio_onsets = audio_listener.pop_timed_onsets()
+            else:
+                audio_onsets = [
+                    (time.monotonic(), strength)
+                    for strength in audio_listener.pop_onsets()
+                ]
             remaining_min = None
             if timer_ends_at is not None:
                 remaining_min = (timer_ends_at - time.time()) / 60
@@ -435,6 +489,10 @@ def _loop(cfg: dict):
 
             if track_changed:
                 current_track_id = track["track_id"]
+                audio_onset_times.clear()
+                audio_onsets = []
+                last_audio_beat_at = -999.0
+                status["audio_bpm"] = None
                 if retry_track_id != current_track_id:
                     retry_track_id = None
                     retry_after_at = 0.0
@@ -627,31 +685,79 @@ def _loop(cfg: dict):
                     event for event in effect_events
                     if event[0] != "flicker"
                     and effect_time - event[1] <= (
-                        effects.BEAT_DURATION if event[0] == "beat"
+                        event[3] if event[0] == "beat" and len(event) > 3
+                        else effects.BEAT_DURATION if event[0] == "beat"
                         else effects.ACCENT_DURATION if event[0] == "accent"
                         else effects.SHADOW_DURATION if event[0] == "shadow"
                         else effects.SWEEP_DURATION
                     )
                 ]
+                audio_response_mode = _get_runtime_settings().get("audio_response_mode", "bpm")
                 if audio_live:
-                    for onset_strength in audio_onsets:
-                        if (onset_strength >= 0.20
-                                and effect_time - last_audio_beat_at >= 0.65):
-                            # Gentle, longer color swells follow clear attacks
-                            # without turning every small transient into a flash.
+                    for onset_at, onset_strength in audio_onsets:
+                        onset_effect_time = max(
+                            0.0,
+                            min(effect_time, onset_at - animation_started_at),
+                        )
+                        if onset_strength >= 0.14:
+                            if (not audio_onset_times
+                                    or onset_effect_time - audio_onset_times[-1] >= 0.10):
+                                audio_onset_times.append(onset_effect_time)
+                    audio_onset_times = [
+                        onset_at for onset_at in audio_onset_times
+                        if effect_time - onset_at <= 9.0
+                    ]
+                    estimated_bpm = _estimate_audio_bpm(audio_onset_times)
+                    status["audio_bpm"] = estimated_bpm
+
+                    beat_period = 60.0 / estimated_bpm if estimated_bpm else None
+                    pulse_period = beat_period
+                    if estimated_bpm and estimated_bpm > 150:
+                        # Keep rapid music readable by following every other beat.
+                        pulse_period = beat_period * 2.0
+                    min_beat_gap = (
+                        max(0.20, pulse_period * 0.72)
+                        if pulse_period is not None else 0.27
+                    )
+                    for onset_at, onset_strength in audio_onsets:
+                        if audio_response_mode == "smooth":
+                            onset_effect_time = effect_time
+                            threshold = 0.20
+                            min_gap = 0.65
                             strength = 0.14 + 0.16 * min(1.0, onset_strength)
-                            effect_events.append(("beat", effect_time, strength))
-                            last_audio_beat_at = effect_time
+                            beat_duration = effects.BEAT_DURATION
+                        else:
+                            onset_effect_time = max(
+                                0.0,
+                                min(effect_time, onset_at - animation_started_at),
+                            )
+                            threshold = 0.16
+                            min_gap = min_beat_gap
+                            strength = 0.22 + 0.20 * min(1.0, onset_strength)
+                            beat_duration = (
+                                max(0.82, min(1.45, pulse_period * 1.45))
+                                if pulse_period is not None else 1.05
+                            )
+                        if (onset_strength >= threshold
+                                and onset_effect_time - last_audio_beat_at >= min_gap):
+                            effect_events.append((
+                                "beat", onset_effect_time, strength, beat_duration,
+                            ))
+                            last_audio_beat_at = onset_effect_time
                 render_profile = dict(current_profile)
                 if audio_live:
                     audio_energy = max(0.0, min(100.0, audio_state.energy))
                     audio_intensity = max(0.0, min(100.0, audio_state.intensity))
                     sustained_motion = _audio_motion_energy(audio_energy)
                     beat_motion = _audio_motion_energy(audio_intensity)
-                    # Blend in the faster reading for beat awareness, but let
-                    # sustained energy lead so transient spikes do not make
-                    # the whole palette jump.
-                    target_motion_energy = 0.60 * sustained_motion + 0.40 * beat_motion
+                    # Beat mode reacts faster; smooth mode preserves the prior
+                    # slower feel as an option for people who prefer it.
+                    if audio_response_mode == "smooth":
+                        target_motion_energy = 0.60 * sustained_motion + 0.40 * beat_motion
+                        attack_time, release_time = 0.45, 0.95
+                    else:
+                        target_motion_energy = 0.28 * sustained_motion + 0.72 * beat_motion
+                        attack_time, release_time = 0.12, 0.38
                     motion_now = time.monotonic()
                     if audio_motion_envelope is None or audio_motion_updated_at is None:
                         audio_motion_envelope = target_motion_energy
@@ -660,10 +766,9 @@ def _loop(cfg: dict):
                             0.0,
                             min(0.25, motion_now - audio_motion_updated_at),
                         )
-                        # Rise smoothly with the music and release even more
-                        # gradually, so intensity changes feel fluid.
                         time_constant = (
-                            0.45 if target_motion_energy > audio_motion_envelope else 0.95
+                            attack_time if target_motion_energy > audio_motion_envelope
+                            else release_time
                         )
                         blend = 1.0 - math.exp(-sample_delta / time_constant)
                         audio_motion_envelope += (
@@ -691,6 +796,8 @@ def _loop(cfg: dict):
                         effect_events.append(("sweep", effect_time, 0.35 + 0.25 * motion_energy / 100.0))
                         last_audio_sweep_at = effect_time
                 else:
+                    audio_onset_times.clear()
+                    status["audio_bpm"] = None
                     audio_motion_envelope = None
                     audio_motion_updated_at = None
                 energy = float(render_profile["energy_pct"]) / 100.0

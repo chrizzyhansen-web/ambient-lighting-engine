@@ -623,7 +623,7 @@ class LoopbackListener:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._state = SILENT_STATE
-        self._pending_onsets: list[float] = []
+        self._pending_onsets: list[tuple[float, float]] = []
         self._last_frame_at = 0.0
         self.device_name: str | None = None
         self.error: str | None = None
@@ -654,6 +654,10 @@ class LoopbackListener:
         so between two engine frames there can be three or four onsets. Handing
         back a single "is there an onset right now" flag would drop most of
         them, and which ones survived would depend on frame alignment."""
+        return [strength for _, strength in self.pop_timed_onsets()]
+
+    def pop_timed_onsets(self) -> list[tuple[float, float]]:
+        """Return onset times and strengths, preserving their audio cadence."""
         with self._lock:
             out = self._pending_onsets
             self._pending_onsets = []
@@ -730,9 +734,16 @@ class LoopbackListener:
                         # Samples stay in memory and are immediately reduced
                         # to the analyser's small state values.
                         block = _np.frombuffer(audio_block.to_bytes(), dtype=_np.float32)
+                        block_ended_at = time.monotonic()
                         states = self._analyser.feed(block)
                         if states:
-                            onsets = [s.onset for s in states if s.onset > 0.0]
+                            frame_dt = self._analyser.dt
+                            first_frame_at = block_ended_at - (len(states) - 1) * frame_dt
+                            onsets = [
+                                (first_frame_at + index * frame_dt, state.onset)
+                                for index, state in enumerate(states)
+                                if state.onset > 0.0
+                            ]
                             with self._lock:
                                 self._state = states[-1]
                                 if onsets:

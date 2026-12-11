@@ -55,6 +55,14 @@
     <input id="max-brightness" type="number" min="1" max="100" step="1" value="{{ cfg.max_brightness_pct|default(5) }}">
   </div>
   <div class="field">
+    <label for="audio-response-mode">Audio response</label>
+    <select id="audio-response-mode">
+      <option value="bpm" {{ 'selected' if cfg.audio_response_mode|default('bpm') == 'bpm' else '' }}>Beat matched (default)</option>
+      <option value="smooth" {{ 'selected' if cfg.audio_response_mode|default('bpm') == 'smooth' else '' }}>Smooth and gentle (current slower version)</option>
+    </select>
+    <div class="hint">Beat matched follows detected musical attacks and shows the estimated BPM. Very fast songs switch to half-time. Smooth and gentle keeps the slower response available.</div>
+  </div>
+  <div class="field">
     <div style="display:flex;align-items:center;gap:10px;">
       <input id="flicker-enabled" type="checkbox" style="width:auto;" {{ 'checked' if cfg.flicker_enabled|default(true) else '' }}>
       <label for="flicker-enabled" style="margin:0;">Neon segment flicker</label>
@@ -91,9 +99,12 @@ async function poll() {
       audioLine.textContent = 'Song response: engine stopped';
     } else if (s.audio_listener_ready) {
       const source = s.audio_device || 'Spotify app audio';
+      const responseMode = s.audio_response_mode === 'smooth'
+        ? 'smooth response'
+        : (s.audio_bpm ? 'beat sync ~' + s.audio_bpm + ' BPM' : 'detecting beat');
       audioLine.textContent = s.audio_live
-        ? 'Song response: listening on ' + source + ' · energy ' + Math.round(s.audio_energy) + '% · fast ' + Math.round(s.audio_intensity) + '%'
-        : 'Song response: capture ready on ' + source + ' · waiting for sound';
+        ? 'Song response: listening on ' + source + ' · energy ' + Math.round(s.audio_energy) + '% · ' + responseMode
+        : 'Song response: capture ready on ' + source + ' · ' + responseMode;
     } else {
       audioLine.textContent = 'Song response unavailable: ' + (s.audio_error || 'starting audio capture');
     }
@@ -153,7 +164,8 @@ document.getElementById('save-lighting-settings').addEventListener('click', asyn
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
         max_brightness_pct: brightnessValue,
-        flicker_enabled: document.getElementById('flicker-enabled').checked
+        flicker_enabled: document.getElementById('flicker-enabled').checked,
+        audio_response_mode: document.getElementById('audio-response-mode').value
       })
     });
     const result = await response.json();

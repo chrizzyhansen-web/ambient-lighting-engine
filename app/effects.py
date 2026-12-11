@@ -195,8 +195,8 @@ ACCENT_HUE_SHIFT = 125.0   # contrasting, but blended into the song palette
 ACCENT_LIFT = 0.30         # how much lightness it adds, vs 1.0 for a sweep
 SUBTLE_CHANGE_DEG = 25.0
 
-# Beat hits use a broad, slow color swell so overlapping hits flow together
-# instead of looking like a quick flash passing down the strip.
+# Smooth mode uses a broad, slow color swell; beat-matched events supply a
+# shorter duration based on the detected tempo.
 BEAT_DURATION = 2.30
 BEAT_WIDTH = 0.36
 BEAT_HUE_SHIFT = 30.0
@@ -347,11 +347,12 @@ def _accent_contribution(age: float, position: float, strength: float,
 
 
 def _beat_contribution(age: float, position: float, strength: float,
-                       flow: float = 0.0) -> float:
+                       flow: float = 0.0,
+                       duration: float = BEAT_DURATION) -> float:
     """A soft, broad color swell that travels along the strip."""
-    if age < 0.0 or age > BEAT_DURATION:
+    if age < 0.0 or age > duration:
         return 0.0
-    progress = age / BEAT_DURATION
+    progress = age / duration
     centre = -BEAT_WIDTH + progress * (1.0 + 2.0 * BEAT_WIDTH)
     offset = (position + _EVENT_FLOW * flow - centre) / BEAT_WIDTH
     crest = math.exp(-4.0 * offset * offset)
@@ -796,7 +797,8 @@ class EffectEngine:
             shadow = 0.0
             white_mix = 0.0
             flicker_scale = 1.0
-            for kind, started_at, strength in (events or []):
+            for event in (events or []):
+                kind, started_at, strength = event[:3]
                 if kind == "sweep":
                     boost += _sweep_contribution(t - started_at, position, strength, field)
                 elif kind == "white_sweep":
@@ -808,8 +810,12 @@ class EffectEngine:
                     accent = max(accent,
                                  _accent_contribution(t - started_at, position, strength, field))
                 elif kind == "beat":
+                    beat_duration = event[3] if len(event) > 3 else BEAT_DURATION
                     beat = max(beat,
-                               _beat_contribution(t - started_at, position, strength, field))
+                               _beat_contribution(
+                                   t - started_at, position, strength, field,
+                                   duration=beat_duration,
+                               ))
                 elif kind == "shadow":
                     shadow = max(shadow,
                                  _shadow_contribution(t - started_at, position, strength, field))

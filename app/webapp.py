@@ -356,12 +356,21 @@ def api_settings():
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Brightness must be between 1 and 100."}), 400
     flicker_enabled = bool(data.get("flicker_enabled", True))
+    audio_response_mode = str(data.get("audio_response_mode", "bpm"))
+    if audio_response_mode not in {"bpm", "smooth"}:
+        return jsonify({"ok": False, "error": "Choose a valid audio response mode."}), 400
     config_store.save_config({
         "max_brightness_pct": brightness,
         "flicker_enabled": flicker_enabled,
+        "audio_response_mode": audio_response_mode,
     })
-    engine.update_runtime_settings(brightness, flicker_enabled)
-    return jsonify({"ok": True, "max_brightness_pct": brightness, "flicker_enabled": flicker_enabled})
+    engine.update_runtime_settings(brightness, flicker_enabled, audio_response_mode)
+    return jsonify({
+        "ok": True,
+        "max_brightness_pct": brightness,
+        "flicker_enabled": flicker_enabled,
+        "audio_response_mode": audio_response_mode,
+    })
 
 
 @app.route("/api/saved-songs")

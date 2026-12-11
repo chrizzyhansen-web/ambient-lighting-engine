@@ -32,6 +32,7 @@ DEFAULTS = {
     "sleep_timer_minutes": 0,
     "max_brightness_pct": 5,
     "flicker_enabled": True,
+    "audio_response_mode": "bpm",
     "bridge_token": "",  # shared secret the Spicetify extension must send
 }
 
