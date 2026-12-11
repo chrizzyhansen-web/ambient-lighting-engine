@@ -10,6 +10,7 @@ can take several seconds) while the main loop keeps the currently-active
 """
 import concurrent.futures
 import colorsys
+import math
 import random
 import threading
 import time
@@ -266,6 +267,8 @@ def _loop(cfg: dict):
     next_lan_frame_at = animation_started_at
     last_audio_sweep_at = -999.0
     last_audio_beat_at = -999.0
+    audio_motion_envelope = None
+    audio_motion_updated_at = None
     next_shadow_at = random.uniform(14.0, 22.0)
     pause_water_active = False
     pause_water_started_at = 0.0
@@ -632,11 +635,11 @@ def _loop(cfg: dict):
                 ]
                 if audio_live:
                     for onset_strength in audio_onsets:
-                        if (onset_strength >= 0.18
-                                and effect_time - last_audio_beat_at >= 0.48):
-                            # Slow, restrained color swells follow the beat
-                            # without making a fast bright streak.
-                            strength = 0.20 + 0.20 * min(1.0, onset_strength)
+                        if (onset_strength >= 0.20
+                                and effect_time - last_audio_beat_at >= 0.65):
+                            # Gentle, longer color swells follow clear attacks
+                            # without turning every small transient into a flash.
+                            strength = 0.14 + 0.16 * min(1.0, onset_strength)
                             effect_events.append(("beat", effect_time, strength))
                             last_audio_beat_at = effect_time
                 render_profile = dict(current_profile)
@@ -645,9 +648,29 @@ def _loop(cfg: dict):
                     audio_intensity = max(0.0, min(100.0, audio_state.intensity))
                     sustained_motion = _audio_motion_energy(audio_energy)
                     beat_motion = _audio_motion_energy(audio_intensity)
-                    # Sustained energy keeps the overall level calm; the fast
-                    # intensity envelope lets motion follow attacks promptly.
-                    motion_energy = 0.35 * sustained_motion + 0.65 * beat_motion
+                    # Blend in the faster reading for beat awareness, but let
+                    # sustained energy lead so transient spikes do not make
+                    # the whole palette jump.
+                    target_motion_energy = 0.60 * sustained_motion + 0.40 * beat_motion
+                    motion_now = time.monotonic()
+                    if audio_motion_envelope is None or audio_motion_updated_at is None:
+                        audio_motion_envelope = target_motion_energy
+                    else:
+                        sample_delta = max(
+                            0.0,
+                            min(0.25, motion_now - audio_motion_updated_at),
+                        )
+                        # Rise smoothly with the music and release even more
+                        # gradually, so intensity changes feel fluid.
+                        time_constant = (
+                            0.45 if target_motion_energy > audio_motion_envelope else 0.95
+                        )
+                        blend = 1.0 - math.exp(-sample_delta / time_constant)
+                        audio_motion_envelope += (
+                            target_motion_energy - audio_motion_envelope
+                        ) * blend
+                    audio_motion_updated_at = motion_now
+                    motion_energy = audio_motion_envelope
                     blended_energy = (
                         0.20 * float(current_profile["energy_pct"])
                         + 0.80 * motion_energy
@@ -667,6 +690,9 @@ def _loop(cfg: dict):
                             and effect_time - last_audio_sweep_at >= 8.0):
                         effect_events.append(("sweep", effect_time, 0.35 + 0.25 * motion_energy / 100.0))
                         last_audio_sweep_at = effect_time
+                else:
+                    audio_motion_envelope = None
+                    audio_motion_updated_at = None
                 energy = float(render_profile["energy_pct"]) / 100.0
                 flicker_enabled = _get_runtime_settings()["flicker_enabled"]
                 if flicker_enabled and effect_time >= next_flicker_at:

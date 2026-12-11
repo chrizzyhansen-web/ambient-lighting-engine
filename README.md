@@ -130,9 +130,10 @@ You can set:
   generate it again the next time that track plays.
 - **Poll interval** — how often the loop checks Spotify. This does not cause
   extra Groq calls; each track's keyframe plan is generated once and sampled locally.
-- **Live song response** — a local audio listener blends sustained energy and
-  fast intensity into that cached plan. Beat responses are slow color swells,
-  and track color changes get a white sweep. Calm passages keep a visible motion
+- **Live song response** — a local audio listener blends sustained energy with
+  smoothed intensity in that cached plan, so brief spikes do not make the colors
+  jump. Beat responses are gentle, longer color swells, and track color changes
+  get a slower white sweep. Calm passages keep a visible motion
   floor and intense movement stays capped. Strong section rises can sweep through
   the cover palette. It captures Spotify's app audio only, keeps samples in
   memory, makes no extra Groq requests, and sends no audio to Groq. Other desktop

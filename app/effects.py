@@ -166,7 +166,7 @@ _MOTION_SPATIAL_CYCLES = 2.0
 # stateless per frame and a frame is still reproducible from (time, plan,
 # events).
 
-SWEEP_DURATION = 1.30      # seconds for a wave to cross the whole strip
+SWEEP_DURATION = 2.40      # seconds for a slower wave to cross the whole strip
 SWEEP_WIDTH = 0.34         # broad, soft crests read more like a liquid swell
 SHIFT_DURATION = 0.85      # seconds to cross-fade from an old palette to a new
 
@@ -197,8 +197,8 @@ SUBTLE_CHANGE_DEG = 25.0
 
 # Beat hits use a broad, slow color swell so overlapping hits flow together
 # instead of looking like a quick flash passing down the strip.
-BEAT_DURATION = 1.65
-BEAT_WIDTH = 0.28
+BEAT_DURATION = 2.30
+BEAT_WIDTH = 0.36
 BEAT_HUE_SHIFT = 30.0
 BEAT_LIFT = 0.035
 
