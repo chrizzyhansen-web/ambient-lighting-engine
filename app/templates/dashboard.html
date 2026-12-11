@@ -102,9 +102,10 @@ async function poll() {
       const responseMode = s.audio_response_mode === 'smooth'
         ? 'smooth response'
         : (s.audio_bpm ? 'beat sync ~' + s.audio_bpm + ' BPM' : 'detecting beat');
+      const bridgeNote = s.track_source_stale ? ' · Spotify update delayed; continuing last track' : '';
       audioLine.textContent = s.audio_live
-        ? 'Song response: listening on ' + source + ' · energy ' + Math.round(s.audio_energy) + '% · ' + responseMode
-        : 'Song response: capture ready on ' + source + ' · ' + responseMode;
+        ? 'Song response: listening on ' + source + ' · energy ' + Math.round(s.audio_energy) + '% · ' + responseMode + bridgeNote
+        : 'Song response: capture ready on ' + source + ' · ' + responseMode + bridgeNote;
     } else {
       audioLine.textContent = 'Song response unavailable: ' + (s.audio_error || 'starting audio capture');
     }

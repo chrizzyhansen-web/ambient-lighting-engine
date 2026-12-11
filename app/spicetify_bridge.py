@@ -122,6 +122,7 @@ def get_now_playing() -> dict | None:
             "progress_pct": round(100 * progress_ms / duration_ms, 2),
             "is_playing": _state["is_playing"],
             "next_track": _state["next_track"],
+            "bridge_age_seconds": max(0.0, time.time() - _state["last_seen"]),
         }
 
 

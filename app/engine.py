@@ -43,6 +43,7 @@ status = {
     "audio_intensity": 0.0,
     "audio_bpm": None,
     "audio_response_mode": "bpm",
+    "track_source_stale": False,
     "audio_device": None,
     "audio_error": None,
 }
@@ -93,6 +94,7 @@ _pipeline_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 # pause-on-new-track landed inconsistently: the loop could be mid-sleep for
 # up to 4 seconds when a song actually started.
 _SPICETIFY_IDLE_INTERVAL = 0.3
+_SPICETIFY_TRACK_GRACE_SECONDS = 90.0
 
 
 def _make_lighting_engine(cfg: dict, segment_count: int):
@@ -284,6 +286,8 @@ def _loop(cfg: dict):
     animation_started_at = time.monotonic()
     next_track_poll = 0.0
     cached_track = None
+    last_bridge_track = None
+    last_bridge_track_seen_at = 0.0
     last_target_signature = None
     last_cloud_signature = None
     current_profile = None
@@ -383,7 +387,33 @@ def _loop(cfg: dict):
 
             now = time.monotonic()
             if now >= next_track_poll:
-                cached_track = track_source.get_now_playing()
+                latest_track = track_source.get_now_playing()
+                if latest_track:
+                    cached_track = latest_track
+                    if is_spicetify:
+                        source_age = max(0.0, float(latest_track.pop("bridge_age_seconds", 0.0)))
+                        last_bridge_track = dict(latest_track)
+                        last_bridge_track_seen_at = now - source_age
+                    status["track_source_stale"] = False
+                elif is_spicetify and last_bridge_track:
+                    # Spotify can throttle its embedded extension while the
+                    # window is minimized. Keep animating the last known song
+                    # during that gap instead of freezing the rendered frame.
+                    stale_for = max(0.0, now - last_bridge_track_seen_at)
+                    cached_track = dict(last_bridge_track)
+                    if cached_track.get("is_playing") or audio_live:
+                        cached_track["is_playing"] = True
+                        duration_ms = max(1, int(cached_track.get("duration_ms") or 1))
+                        progress_ms = max(0, int(cached_track.get("progress_ms") or 0))
+                        progress_ms = min(duration_ms, progress_ms + round(stale_for * 1000))
+                        cached_track["progress_ms"] = progress_ms
+                        cached_track["progress_pct"] = round(100 * progress_ms / duration_ms, 2)
+                    if stale_for > _SPICETIFY_TRACK_GRACE_SECONDS and not audio_live:
+                        cached_track["is_playing"] = False
+                    status["track_source_stale"] = True
+                else:
+                    cached_track = None
+                    status["track_source_stale"] = False
                 poll_period = _SPICETIFY_IDLE_INTERVAL if is_spicetify else poll_interval
                 next_track_poll = now + poll_period
                 status["last_track"] = cached_track
